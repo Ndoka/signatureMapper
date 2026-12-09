@@ -166,7 +166,12 @@ export class PDFSignatureMapper {
   /** Resolve current language safely. @param {string} key @returns {string} */
   t(key) {
     const text = STRINGS[key] || key;
-    return window.JFWidgetTranslation?.getTranslation(this.translation, text, this.translation?.to) || text;
+    // The public helper dereferences data.dictionary before its internal try/catch.
+    // Startup has no dictionary yet, and language events may omit one.
+    if (!this.translation?.dictionary || typeof window.JFWidgetTranslation?.getTranslation !== 'function') return text;
+    try {
+      return window.JFWidgetTranslation.getTranslation(this.translation, text, this.translation.to) || text;
+    } catch { return text; }
   }
 
   /** Re-render authored labels; translated text is always assigned through textContent. */
@@ -569,7 +574,12 @@ function startWidget() {
   sdk.subscribe('ready', data => {
     if (mapper) return;
     mapper = new PDFSignatureMapper(sdk, data || {});
-    void mapper.init();
+    void mapper.init().catch(error => {
+      console.error('PDF mapper initialization failed', error);
+      const status = document.getElementById('status');
+      status.textContent = 'The PDF mapper could not start. Check that all widget files are from the same release, then reload the form.';
+      status.classList.add('error');
+    });
   });
   window.addEventListener('pagehide', () => mapper?.destroy(), { once: true });
 }
