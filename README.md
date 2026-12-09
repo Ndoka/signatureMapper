@@ -45,9 +45,9 @@ The widget reads only the two configured questions.
   import { installPDFSignatureMapperBridge } from 'https://YOUR-ACCOUNT.github.io/YOUR-REPOSITORY/form-bridge.js';
 
   const cleanup = installPDFSignatureMapperBridge({
-    iframe: document.getElementById('customFieldFrame_12'),
-    uploadField: '10',
-    signersField: '11'
+    iframe: document.getElementById('customFieldFrame_5'),
+    uploadField: '4',
+    signersField: '3'
   });
   window.addEventListener('pagehide', cleanup, { once: true });
 </script>
@@ -59,7 +59,9 @@ Already-uploaded PDFs may be read from PDF links/hidden values in the upload que
 
 ## Placing and saving fields
 
-Choose a signer and type, then click or drag a rectangle on a PDF page. Drag a placed field to move it. The inspector changes its label, signer, type, required flag, position and size. Keyboard users can add a centered field and use the numeric controls. Types: signature, date, text, long text, checkbox, dropdown, full name, email and number. Dropdown choices are saved explicitly. Initials and compound subfield layouts are not included in this version.
+Click **Open / close PDF mapper** to load the PDF from the configured upload question and expand the editor. Click a PDF form input/signature area to open a small signer picker. Choosing a signer immediately saves that assignment to the widget answer. Continue through the pages, then click **Save mapping** at the bottom to validate and collapse the editor. Reopen it to make changes. The iframe requests a new height as content expands, collapses, wraps, or changes page/zoom.
+
+Existing AcroForm fields are shown as clickable targets. Printed lines and scanned PDFs have no interactive field metadata: choose a type and click or drag a box over each area manually. A picker opens for each new box. Drag a placed field to move it. The inspector changes its label, type, required flag, position and size. Keyboard users can select targets, use the field list, add a centered field, and use numeric controls. Types: signature, date, text, long text, checkbox, dropdown, full name, email and number. Dropdown choices are saved explicitly. Initials and compound subfield layouts are not included in this version.
 
 The widget submits a JSON string with:
 
@@ -74,3 +76,14 @@ The widget submits a JSON string with:
 This JSON is a placement map, **not** a Jotform Sign request body. A separate trusted service must retrieve and verify the uploaded PDF, validate the mapping, create actual Sign fields, assign signers and send invitations. No API keys belong in this widget.
 
 All widget-authored UI strings are registered together in `main.js`. Public widget translation hooks update interface text without translating names, emails, filenames, user labels or saved canonical IDs. Live Enterprise integration and language-editor behavior still need validation on the target form.
+
+
+## Updating an existing GitHub deployment
+
+Replace **index.html**, **main.js**, **form-bridge.js**, and **README.md** in your repository root. The PDF libraries, license and `.nojekyll` are unchanged. No build is required.
+
+For the reported configuration, `uploadField: "4"`, `signersField: "3"`, and mapper `qid: "5"` are valid question selectors. The bridge example above uses these IDs; verify that the actual iframe ID is `customFieldFrame_5`. The literal strings `"undefined"` for portal/agent flags do not affect this widget. `ref` is accepted as a fallback parent origin; use `parentOrigin` with the exact form origin if origin inference fails.
+
+A GitHub Pages iframe cannot read a Jotform document directly. The bridge must run inside the document containing questions 3 and 4, after the mapper iframe exists. If it is absent or installed only on an outer website, opening the mapper will report a source error. Settings alone cannot install it. The signer list defaults to columns `Name` and `Email`; configure `nameColumn` and `emailColumn` if yours differ.
+
+Local verification covered collapsed/expanded resizing, a generated PDF AcroForm target, signer-picker assignment, validation and Save using Chrome with a stub widget SDK. Target Jotform deployment, actual signer-list format, translations, protected upload URLs and parent-form resize handling still require validation on the real form.
