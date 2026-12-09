@@ -97,8 +97,8 @@ export function validatePlacements(fields, pageCount) {
 // ── Interface strings ───────────────────────────────────────────────────────
 /** All widget-authored UI copy. User input/file names are never sent for translation. */
 export const STRINGS = Object.freeze({
-  title: 'Prepare signing fields', intro: 'Choose a signer and a field type, then click or draw a box on the PDF.',
-  refresh: 'Refresh source fields', waiting: 'Upload an agreement and complete the signer list to begin.',
+  title: 'Prepare signing fields', intro: 'Open the PDF mapper, select each field, and assign a signer. Save when finished.',
+  refresh: 'Open / close PDF mapper', save: 'Save mapping', assign: 'Assign field to signer', close: 'Close', saved: 'Mapping saved. Open the mapper to make changes.', waiting: 'Upload an agreement and complete the signer list to begin.',
   loading: 'Opening agreement…', ready: 'Agreement ready. Place the fields each signer needs to complete.',
   error: 'Could not read the agreement or signer list. Check the configured source fields, PDF access, and parent-form bridge.',
   pdfError: 'Could not open the PDF. Check file access, browser cross-origin permissions, and that the PDF is not password protected.',
@@ -151,16 +151,16 @@ export class PDFSignatureMapper {
     this.sdk.subscribe('translatable', () => this.sdk.sendTranslatables?.(Object.values(STRINGS)));
     this.sdk.subscribe('translate', data => { this.translation = data; this.translate(); });
     this.sdk.subscribe('submit', () => { void this.submit(); });
-    this.sdk.subscribe('clear', () => { this.clear(); void this.refresh(); });
+    this.sdk.subscribe('clear', () => { this.clear(); this.started = false; this.el.workspace.hidden = true; this.status('waiting'); this.resize(); });
     this.resizeObserver = new ResizeObserver(() => {
       this.resize();
       const width = this.el.viewer.clientWidth;
       if (width !== this.viewerWidth) { this.viewerWidth = width; void this.renderPage(); }
     });
     this.resizeObserver.observe(this.el.root);
-    this.timer = setInterval(() => { void this.refresh(); }, 1500);
+    this.timer = setInterval(() => { if (this.started) void this.refresh(); }, 1500);
     this.sdk.sendTranslate?.();
-    await this.refresh();
+    this.resize();
   }
 
   /** Resolve current language safely. @param {string} key @returns {string} */
@@ -184,11 +184,37 @@ export class PDFSignatureMapper {
   }
 
   /** Keep the parent iframe tall enough as pages, errors or translations change. */
-  resize() { this.sdk.requestFrameResize?.({ height: Math.ceil(this.el.root.getBoundingClientRect().height) + 8 }); }
+  resize() {
+    const height = Math.ceil(this.el.root.getBoundingClientRect().height) + 8;
+    if (height === this.lastHeight) return;
+    this.lastHeight = height;
+    this.sdk.requestFrameResize?.({ height });
+  }
 
   /** Register controls once; zoom/page changes never change saved coordinates. */
   bind() {
-    this.el.refresh.addEventListener('click', () => { void this.refresh(true); });
+    this.el.refresh.addEventListener('click', async () => {
+      if (this.busy) return;
+      this.started = true;
+      this.el.workspace.hidden = !this.el.workspace.hidden;
+      this.resize();
+      if (!this.el.workspace.hidden) { await this.refresh(true); await this.renderPage(); }
+    });
+    this.el.save.addEventListener('click', async () => {
+      while (this.busy && !this.destroyed) await new Promise(resolve => setTimeout(resolve, 30));
+      if (this.destroyed) return;
+      await this.refresh();
+      if (this.busy) return;
+      if (!this.valid()) { this.status('invalid'); return; }
+      this.publish(); this.el.workspace.hidden = true; this.status('saved'); this.resize();
+    });
+    this.el.closePicker.addEventListener('click', () => this.el.picker.close());
+    this.el.pickerSigner.addEventListener('change', () => {
+      const field = this.selected();
+      if (!field || !this.signers.some(s => s.id === this.el.pickerSigner.value)) return;
+      field.signerId = this.el.pickerSigner.value;
+      this.editor(); this.commit(); this.el.picker.close();
+    });
     this.el.previous.addEventListener('click', () => { this.pageIndex--; void this.renderPage(); });
     this.el.next.addEventListener('click', () => { this.pageIndex++; void this.renderPage(); });
     this.el.zoom.addEventListener('change', () => { void this.renderPage(); });
@@ -283,7 +309,7 @@ export class PDFSignatureMapper {
     const version = ++this.loadVersion;
     const hadFields = this.fields.length > 0;
     this.status('loading'); this.validSources = false; this.document = null;
-    this.fields = []; this.selectedId = ''; this.el.layer.replaceChildren(); this.editor();
+    this.fields = []; this.annotations = []; this.selectedId = ''; this.el.picker.close(); this.el.layer.replaceChildren(); this.editor();
     this.renderTask?.cancel();
     if (this.pdf) { await this.pdf.destroy(); this.pdf = null; }
     this.sourceKey = upload.key;
@@ -312,7 +338,7 @@ export class PDFSignatureMapper {
 
   /** Cancel stale renders and draw the current page at the selected zoom. */
   async renderPage() {
-    if (!this.pdf || this.destroyed) return;
+    if (!this.pdf || this.destroyed || this.el.workspace.hidden) return;
     const version = ++this.renderVersion;
     this.renderTask?.cancel();
     this.el.layer.style.pointerEvents = 'none';
@@ -333,6 +359,8 @@ export class PDFSignatureMapper {
       this.renderTask = renderTask; await renderTask.promise;
       if (version !== this.renderVersion) return;
       this.page = page; this.viewport = viewport;
+      this.annotations = (await page.getAnnotations()).filter(a => a.subtype === 'Widget' && a.rect && !a.hidden);
+      if (version !== this.renderVersion) return;
       this.el.paper.style.width = `${viewport.width}px`; this.el.paper.style.height = `${viewport.height}px`;
       this.el.canvas.replaceChildren(canvas);
       this.el.page.textContent = `${this.t('page')} ${this.pageIndex + 1} ${this.t('of')} ${this.pdf.numPages}`;
@@ -353,7 +381,7 @@ export class PDFSignatureMapper {
     const field = { id: crypto.randomUUID(), type, label: FIELD_TYPES[type], signerId: this.el.signer.value,
       required: true, pageIndex: this.pageIndex, box: clampBox(box), pdfRect: [], options: [] };
     this.updateRect(field); this.fields.push(field); this.selectedId = field.id;
-    this.editor(); this.commit(); this.sdk.sendTranslate?.();
+    this.editor(); this.commit(); this.openPicker(); this.sdk.sendTranslate?.();
   }
 
   /** @param {Placement} field */
@@ -385,7 +413,11 @@ export class PDFSignatureMapper {
         const p = point(e), w = Math.abs(p.x - start.x), h = Math.abs(p.y - start.y);
         this.addField(w > .015 && h > .01 ? { x: Math.min(p.x, start.x), y: Math.min(p.y, start.y), width: w, height: h }
           : { x: start.x, y: start.y, width: this.el.type.value === 'checkbox' ? .035 : .27, height: .045 });
-      } else this.commit();
+      } else {
+        this.commit();
+        const end = point(e);
+        if (Math.abs(end.x - start.x) + Math.abs(end.y - start.y) < .01) this.openPicker();
+      }
     };
     const cancel = e => {
       if (field) { field.box = original; this.updateRect(field); }
@@ -395,9 +427,42 @@ export class PDFSignatureMapper {
     layer.addEventListener('pointermove', move); layer.addEventListener('pointerup', finish); layer.addEventListener('pointercancel', cancel);
   }
 
+  /** Show a small keyboard-accessible signer picker. Selection publishes immediately. */
+  openPicker() {
+    this.el.pickerSigner.replaceChildren(new Option(this.t('chooseSigner'), ''));
+    for (const signer of this.signers) this.el.pickerSigner.add(new Option(`${signer.name} (${signer.email})`, signer.id));
+    this.el.pickerSigner.value = this.selected()?.signerId || '';
+    if (!this.el.picker.open) this.el.picker.showModal();
+    this.el.pickerSigner.focus();
+  }
+
   /** Rebuild selectable field overlays without interpreting labels as HTML. */
   drawFields() {
     this.el.layer.replaceChildren();
+    // PDF form annotations are clickable targets; printed/scanned fields need manual boxes.
+    for (const annotation of this.annotations || []) {
+      if (!this.viewport) continue;
+      const rect = this.viewport.convertToViewportRectangle(annotation.rect);
+      const box = clampBox({ x: Math.min(rect[0], rect[2]) / this.viewport.width,
+        y: Math.min(rect[1], rect[3]) / this.viewport.height,
+        width: Math.abs(rect[2] - rect[0]) / this.viewport.width,
+        height: Math.abs(rect[3] - rect[1]) / this.viewport.height });
+      if (this.fields.some(f => f.pageIndex === this.pageIndex && Math.abs(f.box.x-box.x) < .005 && Math.abs(f.box.y-box.y) < .005)) continue;
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'placement missing';
+      button.textContent = annotation.fieldName || this.t('unassigned');
+      Object.assign(button.style, { left: `${box.x*100}%`, top: `${box.y*100}%`, width: `${box.width*100}%`, height: `${box.height*100}%` });
+      button.addEventListener('pointerdown', event => event.stopPropagation());
+      button.addEventListener('click', () => {
+        this.selectedId = '';
+        this.el.type.value = ({ Sig: 'signature', Tx: 'text', Btn: 'checkbox', Ch: 'dropdown' })[annotation.fieldType] || 'text';
+        this.addField(box);
+        const field = this.selected();
+        if (field) { field.label = annotation.fieldName || field.label;
+          field.options = (annotation.options || []).map(o => String(o.displayValue || o.exportValue || '')).filter(Boolean);
+          this.editor(); this.commit(); }
+      });
+      this.el.layer.append(button);
+    }
     for (const field of this.fields.filter(f => f.pageIndex === this.pageIndex)) {
       const button = document.createElement('button'); button.type = 'button'; button.dataset.fieldId = field.id;
       const signer = this.signers.find(s => s.id === field.signerId);
@@ -405,7 +470,7 @@ export class PDFSignatureMapper {
       button.className = `placement${field.id === this.selectedId ? ' selected' : ''}${!signer ? ' missing' : ''}`;
       button.setAttribute('aria-label', button.textContent);
       Object.assign(button.style, { left: `${field.box.x * 100}%`, top: `${field.box.y * 100}%`, width: `${field.box.width * 100}%`, height: `${field.box.height * 100}%` });
-      button.addEventListener('click', () => { this.selectedId = field.id; this.editor(); this.drawFields(); });
+      button.addEventListener('click', () => { this.selectedId = field.id; this.editor(); this.drawFields(); this.openPicker(); });
       this.el.layer.append(button);
     }
   }
@@ -442,7 +507,7 @@ export class PDFSignatureMapper {
     for (const field of this.fields) {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'list-field';
       button.textContent = `${this.t('page')} ${field.pageIndex + 1} · ${field.label} · ${this.signers.find(s => s.id === field.signerId)?.name || this.t('unassigned')}`;
-      button.addEventListener('click', () => { this.selectedId = field.id; this.pageIndex = field.pageIndex; this.editor(); void this.renderPage(); });
+      button.addEventListener('click', () => { this.selectedId = field.id; this.pageIndex = field.pageIndex; this.editor(); void this.renderPage(); this.openPicker(); });
       this.el.fieldList.append(button);
     }
   }
@@ -481,7 +546,7 @@ export class PDFSignatureMapper {
     this.loadVersion++; this.renderVersion++; this.renderTask?.cancel();
     if (this.pdf) void this.pdf.destroy();
     this.pdf = null; this.page = null; this.viewport = null; this.document = null; this.sourceKey = '';
-    this.fields = []; this.saved = null; this.selectedId = ''; this.validSources = false;
+    this.annotations = []; this.el.picker.close(); this.fields = []; this.saved = null; this.selectedId = ''; this.validSources = false;
     this.el.canvas.replaceChildren(); this.el.layer.replaceChildren(); this.el.filename.textContent = '';
     this.el.page.textContent = ''; this.el.previous.disabled = true; this.el.next.disabled = true; this.el.add.disabled = true;
     this.editor(); this.renderList(); this.publish();
