@@ -4,7 +4,7 @@
  * Dependencies: public Mozilla PDF.js and our own form-bridge.js.
  */
 import * as pdfjs from './pdf.mjs';
-import { createSourceClient } from './form-bridge.js';
+import { createSourceClient } from './form-bridge.js?v=20261209-sources3';
 
 // ── Mapping data and validation ──────────────────────────────────────────────
 /** @typedef {{id:string, name:string, email:string}} Signer */
@@ -101,6 +101,12 @@ export const STRINGS = Object.freeze({
   refresh: 'Open / close PDF mapper', save: 'Save mapping', assign: 'Assign field to signer', close: 'Close', saved: 'Mapping saved. Open the mapper to make changes.', waiting: 'Upload an agreement and complete the signer list to begin.',
   loading: 'Opening agreement…', ready: 'Agreement ready. Place the fields each signer needs to complete.',
   error: 'Could not read the agreement or signer list. Check the configured source fields, PDF access, and parent-form bridge.',
+  bridgeMissing: 'The form-side bridge did not respond. Install form-bridge.js in the document containing questions 3 and 4, then reload the form and select the PDF again.',
+  sourceFieldsMissing: 'The form bridge could not find the configured source questions. Check uploadField and signersField in both the widget and bridge settings.',
+  uploadUnavailable: 'The PDF upload is listed, but its bytes are unavailable. Reload the form with the updated bridge installed, then select the PDF again.',
+  signerFieldMissing: 'The signer question has no readable hidden answer. Check that signersField points to the Configurable List question.',
+  parentOriginMissing: 'The parent form origin is unavailable. Configure parentOrigin as the exact origin of the document containing the form questions.',
+  signerInvalid: 'The signer list is not valid JSON rows with Name and Email columns. Check nameColumn and emailColumn, and complete each signer name and email.',
   pdfError: 'Could not open the PDF. Check file access, browser cross-origin permissions, and that the PDF is not password protected.',
   changed: 'The PDF changed. Previous placements were cleared.', signersChanged: 'Signer details changed. Check the assignments; fields belonging to removed or changed emails need reassignment.',
   signer: 'Signer', chooseSigner: 'Choose a signer', type: 'Field type', previous: 'Previous page', next: 'Next page',
@@ -185,7 +191,7 @@ export class PDFSignatureMapper {
   status(key) {
     this.mode = key;
     this.el.status.textContent = this.t(key);
-    this.el.status.classList.toggle('error', ['error', 'pdfError', 'savedError', 'invalid', 'sourceMissing'].includes(key));
+    this.el.status.classList.toggle('error', ['error', 'pdfError', 'savedError', 'invalid', 'sourceMissing', 'bridgeMissing', 'sourceFieldsMissing', 'uploadUnavailable', 'signerFieldMissing', 'parentOriginMissing', 'signerInvalid'].includes(key));
   }
 
   /** Keep the parent iframe tall enough as pages, errors or translations change. */
@@ -266,7 +272,7 @@ export class PDFSignatureMapper {
           this.signers = next; this.fillSigners(); this.drawFields(); this.renderList();
         }
         this.signerError = false;
-      } catch { this.signers = []; this.signerError = true; this.fillSigners(); this.status('error'); }
+      } catch { this.signers = []; this.signerError = true; this.fillSigners(); this.status('signerInvalid'); }
       const upload = snapshot.upload;
       if (!upload) {
         if (this.sourceKey) this.clear();
@@ -274,11 +280,11 @@ export class PDFSignatureMapper {
       }
       if (upload.key !== this.sourceKey || (force && !this.pdf)) await this.open(upload);
       this.validSources = Boolean(this.pdf && this.sourceKey === upload.key && this.signers.length && !this.signerError);
-      if (this.signerError) this.status('error');
+      if (this.signerError) this.status('signerInvalid');
       else if (!this.signers.length && this.pdf) this.status('waiting');
       else if (this.valid() && ['error', 'invalid', 'sourceMissing', 'waiting'].includes(this.mode)) this.status('ready');
       this.publish();
-    } catch { this.validSources = false; this.status('error'); this.publish(); }
+    } catch (error) { this.validSources = false; this.status(Object.hasOwn(STRINGS, error.code) ? error.code : 'error'); this.publish(); }
     finally { this.busy = false; }
   }
 
