@@ -42,7 +42,7 @@ The widget reads only the two configured questions.
 
 ```html
 <script type="module">
-  import { installPDFSignatureMapperBridge } from 'https://YOUR-ACCOUNT.github.io/YOUR-REPOSITORY/form-bridge.js';
+  import { installPDFSignatureMapperBridge } from 'https://YOUR-ACCOUNT.github.io/YOUR-REPOSITORY/form-bridge.js?v=20261209-sources3';
 
   const cleanup = installPDFSignatureMapperBridge({
     iframe: document.getElementById('customFieldFrame_5'),
@@ -87,3 +87,11 @@ For the reported configuration, `uploadField: "4"`, `signersField: "3"`, and map
 A GitHub Pages iframe cannot read a Jotform document directly. The bridge must run inside the document containing questions 3 and 4, after the mapper iframe exists. If it is absent or installed only on an outer website, opening the mapper will report a source error. Settings alone cannot install it. The signer list defaults to columns `Name` and `Email`; configure `nameColumn` and `emailColumn` if yours differ.
 
 Local verification covered collapsed/expanded resizing, a generated PDF AcroForm target, signer-picker assignment, validation and Save using Chrome with a stub widget SDK. Target Jotform deployment, actual signer-list format, translations, protected upload URLs and parent-form resize handling still require validation on the real form.
+
+
+Startup fix (2026-12-09): `main.js` now waits for a translation dictionary before calling the public translation helper, which does not accept `null`. `index.html` includes fallback button/status text and a versioned script URL. For this fix replace these two files together. A failed initialization also displays a visible error.
+
+
+Source-reader fix (2026-12-09): replace `index.html`, `main.js`, and `form-bridge.js` together. Update the parent form's bridge import URL with `?v=20261209-sources3` to avoid its cached copy, reload the form, then select the PDF again. The bridge now captures selected Files before Jotform replaces its file input, and retains them only while the corresponding upload row exists. A completed upload response containing `filename` and `fileServer` is metadata, not a download URL; the mapper does not construct a download URL from it. Existing uploads without accessible bytes or a real PDF URL report `uploadUnavailable`. A missing/nonresponding bridge reports `bridgeMissing`; missing questions, signer-answer access, and invalid signer JSON have separate messages.
+
+Cross-origin Chrome verification used two separate origins and the actual source adapter: selected-file capture after input removal, signer answer transfer, upload deletion, filename-token rejection, unavailable upload diagnostics and bridge timeout all passed. This does not verify a deployed form or its installed bridge.
