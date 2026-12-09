@@ -31,12 +31,18 @@ export function findQuestion(doc, selector) {
  * @param {Document} doc @param {{uploadField:string,signersField:string}} settings
  * @returns {{upload:object|null,signers:unknown}}
  */
-export function readSources(doc, settings) {
+export function readSources(doc, settings, selectedFiles = []) {
   const upload = findQuestion(doc, settings.uploadField);
   const signerQuestion = findQuestion(doc, settings.signersField);
   const signerInput = signerQuestion.matches('input,textarea') ? signerQuestion
     : signerQuestion.querySelector('input[type="hidden"][id^="input_"],textarea') || signerQuestion.querySelector('input[type="hidden"]');
   const files = [...upload.querySelectorAll('input[type="file"]')].flatMap(input => [...(input.files || [])]);
+  // Jotform removes/recreates its file input after selection. Retain only files
+  // whose upload row still exists, so deleting an upload also removes access.
+  if (!files.length && selectedFiles.length) {
+    const names = [...upload.querySelectorAll('[actual-filename]')].map(row => row.getAttribute('actual-filename'));
+    files.push(...selectedFiles.filter(file => names.includes(file.filename || file.name)));
+  }
   if (files.length > 1) throw new Error('Upload one agreement PDF at a time.');
   let source = null;
   if (files.length === 1) {
@@ -55,6 +61,8 @@ export function readSources(doc, settings) {
     });
     const urls = [...new Set(candidates.flatMap(raw => {
       try {
+        // An uploaded filename or filename#fileServer token is not a download URL.
+        if (!/^(?:https?:\/\/|\/)/i.test(raw)) return [];
         const url = new URL(raw, doc.baseURI);
         return url.protocol === 'https:' || (url.protocol === 'http:' && url.origin === doc.location.origin) ? [url.href] : [];
       } catch { return []; }
@@ -66,7 +74,28 @@ export function readSources(doc, settings) {
       source = { name: decodeURIComponent(new URL(url).pathname.split('/').pop()), key: url, url };
     }
   }
-  return { upload: source, signers: signerInput?.value || '' };
+  if (!source && upload.querySelector('[actual-filename]')) throw sourceError('uploadUnavailable');
+  if (!signerInput) throw sourceError('signerFieldMissing');
+  return { upload: source, signers: signerInput.value || '' };
+}
+
+/** Stable diagnostic codes, never arbitrary host error text. */
+const SOURCE_ERRORS = new Set(['bridgeMissing', 'sourceFieldsMissing', 'uploadUnavailable', 'signerFieldMissing', 'parentOriginMissing']);
+function sourceError(code) { return Object.assign(new Error(code), { code }); }
+
+/** Capture before the uploader's bubble handler replaces the selected input. */
+function captureUpload(doc, settings) {
+  let files = [];
+  const capture = event => {
+    const input = event.target;
+    if (!input?.matches?.('input[type="file"]')) return;
+    try { if (findQuestion(doc, settings.uploadField).contains(input)) files = [...input.files || []]; }
+    catch { /* Missing fields are reported by readSources. */ }
+  };
+  const reset = () => { files = []; };
+  doc.addEventListener('change', capture, true);
+  doc.addEventListener('reset', reset, true);
+  return { files: () => files, destroy() { files = []; doc.removeEventListener('change', capture, true); doc.removeEventListener('reset', reset, true); } };
 }
 
 /** Validate a configured browser origin. @param {string} value @returns {string} */
@@ -93,6 +122,8 @@ export function createSourceClient(sdk, settings) {
   let inferredOrigin = '';
   try { inferredOrigin = sdk.getParentOrigin?.() || document.referrer; } catch { /* Explicit settings can supply it. */ }
   const origin = httpOrigin(settings.parentOrigin || inferredOrigin || settings.ref);
+  let localCapture;
+  try { if (window.parent !== window && window.parent.document) localCapture = captureUpload(window.parent.document, settings); } catch { /* Cross-origin requires the installed bridge. */ }
   const pending = new Map();
   let closed = false;
 
@@ -105,7 +136,7 @@ export function createSourceClient(sdk, settings) {
     if (!request) return;
     pending.delete(data.requestId);
     clearTimeout(request.timer);
-    if (typeof data.error === 'string') request.reject(new Error('Unable to read configured form fields.'));
+    if (typeof data.error === 'string') request.reject(sourceError(SOURCE_ERRORS.has(data.error) ? data.error : 'sourceFieldsMissing'));
     else request.resolve({ upload: data.upload || null, signers: data.signers || '' });
   }
   window.addEventListener('message', receive);
@@ -114,23 +145,23 @@ export function createSourceClient(sdk, settings) {
     async read(knownUploadKey = '') {
       if (closed) throw new Error('Form connection is closed.');
       try {
-        if (window.parent !== window && window.parent.document) return readSources(window.parent.document, settings);
+        if (window.parent !== window && window.parent.document) return readSources(window.parent.document, settings, localCapture?.files());
       } catch (error) {
-        if (error.name !== 'SecurityError') throw error;
+        if (error.name !== 'SecurityError') throw sourceError(SOURCE_ERRORS.has(error.code) ? error.code : 'sourceFieldsMissing');
       }
-      if (!origin || window.parent === window) throw new Error('Configure the source fields and parent form origin.');
+      if (!origin || window.parent === window) throw sourceError('parentOriginMissing');
       return new Promise((resolve, reject) => {
         const requestId = crypto.randomUUID();
         const timer = setTimeout(() => {
           pending.delete(requestId);
-          reject(new Error('Install the form-side bridge to read the configured fields.'));
+          reject(sourceError('bridgeMissing'));
         }, 4000);
         pending.set(requestId, { resolve, reject, timer });
         window.parent.postMessage({ type: 'pdf-mapper:read', requestId, knownUploadKey }, origin);
       });
     },
     destroy() {
-      closed = true;
+      closed = true; localCapture?.destroy();
       window.removeEventListener('message', receive);
       for (const request of pending.values()) { clearTimeout(request.timer); request.reject(new Error('Form connection closed.')); }
       pending.clear();
@@ -151,6 +182,8 @@ export function installPDFSignatureMapperBridge(config) {
   // Copy only approved settings. The child cannot override them or request arbitrary fields.
   const sources = { uploadField: String(config.uploadField || ''), signersField: String(config.signersField || '') };
 
+  const capture = captureUpload(document, sources);
+
   /** @param {MessageEvent} event */
   function receive(event) {
     if (event.origin !== origin || event.source !== config.iframe.contentWindow) return;
@@ -159,13 +192,13 @@ export function installPDFSignatureMapperBridge(config) {
       || typeof data.knownUploadKey !== 'string' || data.knownUploadKey.length > 8192) return;
     let result;
     try {
-      result = readSources(document, sources);
+      result = readSources(document, sources, capture.files());
       // Avoid cloning an unchanged File on every refresh; the widget requests it again on retry.
       if (result.upload?.key === data.knownUploadKey) delete result.upload.file;
-    } catch { result = { error: 'Unable to read configured source fields.' }; }
+    } catch (error) { result = { error: SOURCE_ERRORS.has(error.code) ? error.code : 'sourceFieldsMissing' }; }
     config.iframe.contentWindow?.postMessage({ type: 'pdf-mapper:sources', requestId: data.requestId, ...result }, origin);
   }
   window.addEventListener('message', receive);
-  return () => window.removeEventListener('message', receive);
+  return () => { capture.destroy(); window.removeEventListener('message', receive); };
 }
 
