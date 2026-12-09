@@ -12,13 +12,13 @@
   dialog{border:1px solid var(--border);border-radius:8px;padding:20px;width:min(360px,90vw)}dialog::backdrop{background:#0005}dialog button{margin-top:12px}#save{margin-top:16px;background:var(--accent);color:white}
   </style>
   <script src="https://cdn.jotfor.ms/s/umd/latest/for-custom-widgets.js"></script>
-  <script type="module" src="main.js"></script>
+  <script type="module" src="main.js?v=20261209-startup2"></script>
 </head>
 <body>
 <main id="root">
   <header><h1 data-text="title">Prepare signing fields</h1><p data-text="intro"></p></header>
-  <div class="source-bar"><span id="filename"></span><button id="refresh" type="button" data-text="refresh"></button></div>
-  <p id="status" role="status" aria-live="polite" data-text="waiting"></p>
+  <div class="source-bar"><span id="filename"></span><button id="refresh" type="button" data-text="refresh">Open / close PDF mapper</button></div>
+  <p id="status" role="status" aria-live="polite" data-text="waiting">Connecting to the form…</p>
   <section id="workspace" hidden>
   <div class="tools">
     <label><span data-text="signer"></span><select id="signer"></select></label>
