@@ -92,7 +92,7 @@ function validRequestId(value) { return typeof value === 'string' && /^[a-zA-Z0-
 export function createSourceClient(sdk, settings) {
   let inferredOrigin = '';
   try { inferredOrigin = sdk.getParentOrigin?.() || document.referrer; } catch { /* Explicit settings can supply it. */ }
-  const origin = httpOrigin(settings.parentOrigin || inferredOrigin);
+  const origin = httpOrigin(settings.parentOrigin || inferredOrigin || settings.ref);
   const pending = new Map();
   let closed = false;
 
