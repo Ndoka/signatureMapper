@@ -10,23 +10,35 @@ The complete package contains `index.html`, `main.js`, `pdf.mjs`, `pdf.worker.mj
 
 ## Using the mapper
 
-1. Select an agreement using **Select agreement PDF**. This opens the PDF editor.
+1. Use **Add / replace PDF** in the top toolbar. Selecting a PDF opens the editor. The same toolbar contains **Open PDF / Close PDF**, **Remove PDF**, **Expand PDF**, and **Save mapping**. There is no main title or instructional copy inside the widget; put any instructions in the surrounding form.
 2. Click an input location, or drag across the exact area that should accept an input. The rectangle is shown only while drawing. A click uses a default area that can be resized through the numeric inspector.
 3. In the field picker choose the input type and assignee. Use **Add assignee** to enter a name and email without leaving the picker, then choose **Apply field**.
 4. Continue across the document. Small colored dots mark only the areas you selected; the widget does not automatically generate fields from existing PDF annotations.
-5. Click **Save mapping** to validate the map and collapse the editor. Reopen it to edit.
+5. Click **Save mapping** in the top toolbar to validate the map and collapse the editor. Reopen it to edit.
 
 Dot color identifies the assignee; letters identify input types: **S** signature, **I** initials, **T** text/long text, **D** date, **N** full name, **@** email, **#** number, **✓** checkbox, **▾** dropdown. Names and types are also available in accessible dot labels, hover details and the field list, so assignments do not rely only on color. Markers stay 24 pixels wide regardless of field size or zoom. Colors are deterministically derived from stable assignee IDs and included in saved signer metadata. With many assignees, colors may look similar; use the names in the picker/list to distinguish them.
 
-A dot anchors the top-left of the actual field rectangle. Hovering shows its type, label, assignee, page, position and dimensions. Click a dot or activate it with Enter to reopen the field picker. Drag it to move its underlying field. The inspector below the PDF edits label, required status, exact position and size; dropdown fields also require choices. The toolbar supports keyboard placement at the center. A field closed without an assignee remains a gray draft and prevents a valid final save.
+A dot anchors the top-left of the actual field rectangle. Hovering shows its type, label, assignee, page, position and dimensions. Click a dot or activate it with Enter to reopen the field picker. Drag it to move its underlying field. The inspector below the PDF edits label, required status, exact position and size; dropdown fields also require choices. The toolbar supports keyboard placement at the center. A field closed without an assignee remains a gray draft and prevents a valid final save. Temporary selection rectangles disappear after the gesture; deleting a field removes its dot and saved data together.
 
 Assignees can also be added before selecting the PDF. Their names, emails and color keys appear above the editor. Editing a contact preserves its stable ID, color and field assignments. Duplicate email addresses are rejected case-insensitively. Removing an assignee unassigns its fields; reassign or delete those fields before saving. Limits: 100 assignees and 500 fields. All authored interface strings are registered for translation; contact details and canonical field codes are not translated.
+
+## Viewer layout, removal and feedback
+
+The PDF sits in a scrollable viewer. Previous/next page buttons, the page counter and zoom control overlay the bottom of that viewer and remain available while scrolling the page. **Fit page** fits the complete PDF page inside the view; percentage zoom levels fit the width before applying zoom.
+
+**Expand PDF** requests browser fullscreen for the viewer. The overlay includes **Exit expanded view**. If the embedding form disallows browser fullscreen, the widget uses a bounded larger inline viewer; Escape exits that inline expansion. Browser fullscreen can also be exited with the browser's normal Escape behavior. Field/assignee dialogs remain usable while fullscreen. Coordinate data is independent of viewer size and zoom.
+
+The field picker and inspector both have **Remove assignment** (keep the field area, clear its assignee) and **Delete selected field** (remove the area/dot entirely). Contact names and emails can be edited or removed from the assignee list. Unassigned fields must be reassigned or deleted before final saving.
+
+All authored status messages, including saved confirmations and errors, appear at the bottom. Errors also call the SDK's `showErrorMessage` when available, otherwise the verified public `showWidgetError` method; resolved errors call the corresponding hide method. The public `showWidgetError` also signals invalid submission state, so corrected maps are published again. Native contact-form validation is handled by the widget so missing/invalid contact details use this same message path. Actual error display placement outside the iframe is controlled by the host form.
+
+A **Mapping data** disclosure at the bottom shows live, pretty-printed JSON matching the published answer. It is open by default, scrolls within a bounded height, and can be collapsed. All data is rendered as text.
 
 ## Agreement selection versus upload
 
 The selected PDF is read locally for preview/mapping; this widget does not upload it. Users must separately upload the **same PDF** through the form's File Upload question. The mapper does not populate that upload or verify the two selections match. A backend must retrieve the uploaded file and compare its SHA-256 with the map before using the placements.
 
-One PDF at a time, up to 25 MiB. Invalid, empty, oversized or password-protected PDFs are rejected. **Remove selected PDF** clears the selection and map but keeps the local assignee list. Cancelling the native file picker preserves the current document. A host form reset clears both assignments and assignees.
+One PDF at a time, up to 25 MiB. Invalid, empty, oversized or password-protected PDFs are rejected. **Remove PDF** clears the selection and map but keeps the local assignee list. Cancelling the native file picker preserves the current document. A host form reset clears both assignments and assignees.
 
 Browser file selections cannot be restored from saved JSON. On reload/edit, select the original PDF again; matching SHA-256 restores its saved fields and local assignees. Reselecting identical bytes preserves the map. Selecting different bytes clears previous placements, even if the filename is identical. Applying one layout template to different PDFs is a separate future feature.
 
@@ -48,5 +60,7 @@ The widget publishes and submits a JSON string with:
 This JSON is a **custom placement contract, not a Jotform Sign API request body**. A separate backend must verify the original uploaded PDF and map, convert field types and coordinates to the supported Sign representation, create/assign recipients, and send invitations. Public/deployed API access for preserving the original PDF remains to be verified. No Sign document is created or sent by the widget.
 
 ## Verification
+
+The latest local Chrome checks also covered top toolbar placement, removal of title/instructions, bottom-only messages and matching JSON, SDK error show/hide, required contact errors, distinct unassign/delete actions, two-page overlay navigation, fullscreen dialog interaction and exit, and denied-fullscreen inline fallback with Escape. Desktop and 375px screenshots were inspected.
 
 Local Chrome checks passed for manual area selection, transient selection rectangle, assignee creation from the picker, signature/initials/text selection, compact markers and colors, real bounds and PDF coordinates, stable IDs/colors after contact edits, duplicate email rejection, keyboard editing, dot dragging, zoom-invariant coordinates, invalidation after assignee removal, Save, saved-assignee/map restoration, field-list restoration, a 375px layout, and host reset. Tests used a generated PDF and a stub of the public widget lifecycle; the stub rejects any attempt to read surrounding form questions. Syntax and unsafe DOM sink scans also passed. Deployed Jotform behavior, builder translation editing, and the downstream Sign integration remain unverified.
