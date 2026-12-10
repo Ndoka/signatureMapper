@@ -1,10 +1,10 @@
 /**
  * PDF Signature Mapper — plain browser JavaScript, documented with JSDoc.
  * Maintains PDF placements and signer assignments; does not create or send signing requests.
- * Dependencies: public Mozilla PDF.js and our own form-bridge.js.
+ * Dependencies: public Mozilla PDF.js and the widget-side sdk-sources.js adapter.
  */
 import * as pdfjs from './pdf.mjs';
-import { createSourceClient } from './form-bridge.js?v=20261209-sources3';
+import { createSourceClient } from './sdk-sources.js?v=20261210-local5';
 
 // ── Mapping data and validation ──────────────────────────────────────────────
 /** @typedef {{id:string, name:string, email:string}} Signer */
@@ -98,16 +98,18 @@ export function validatePlacements(fields, pageCount) {
 /** All widget-authored UI copy. User input/file names are never sent for translation. */
 export const STRINGS = Object.freeze({
   title: 'Prepare signing fields', intro: 'Open the PDF mapper, select each field, and assign a signer. Save when finished.',
-  refresh: 'Open / close PDF mapper', save: 'Save mapping', assign: 'Assign field to signer', close: 'Close', saved: 'Mapping saved. Open the mapper to make changes.', waiting: 'Upload an agreement and complete the signer list to begin.',
+  refresh: 'Open / close PDF mapper', save: 'Save mapping', assign: 'Assign field to signer', close: 'Close', saved: 'Mapping saved. Open the mapper to make changes.', waiting: 'Select an agreement PDF here and complete the signer list to begin.',
   loading: 'Opening agreement…', ready: 'Agreement ready. Place the fields each signer needs to complete.',
-  error: 'Could not read the agreement or signer list. Check the configured source fields, PDF access, and parent-form bridge.',
-  bridgeMissing: 'The form-side bridge did not respond. Install form-bridge.js in the document containing questions 3 and 4, then reload the form and select the PDF again.',
-  sourceFieldsMissing: 'The form bridge could not find the configured source questions. Check uploadField and signersField in both the widget and bridge settings.',
-  uploadUnavailable: 'The PDF upload is listed, but its bytes are unavailable. Reload the form with the updated bridge installed, then select the PDF again.',
-  signerFieldMissing: 'The signer question has no readable hidden answer. Check that signersField points to the Configurable List question.',
-  parentOriginMissing: 'The parent form origin is unavailable. Configure parentOrigin as the exact origin of the document containing the form questions.',
+  error: 'Could not read the agreement or signer list. Check the configured question IDs and SDK source values.',
+  sourceFieldsMissing: 'Set signersField to the signer question ID, for example 3.',
+  sdkSourceUnavailable: 'This host SDK does not provide the required field-value listener.',
+  sdkSourceTimeout: 'The form SDK did not return the signer list. Reopen the mapper to retry.',
+  sdkSourceUnsupported: 'The SDK has not provided the signer list. Update the signer list after this widget loads, then reopen the mapper.',
+  selectPdf: 'Select agreement PDF', clearPdf: 'Remove selected PDF',
+  localHelp: "Select the same PDF you upload in the form's separate upload field. This selection is used for mapping only.",
+  pdfSize: 'Choose one PDF no larger than 25 MiB.',
   signerInvalid: 'The signer list is not valid JSON rows with Name and Email columns. Check nameColumn and emailColumn, and complete each signer name and email.',
-  pdfError: 'Could not open the PDF. Check file access, browser cross-origin permissions, and that the PDF is not password protected.',
+  pdfError: 'Could not open the selected PDF. Choose a valid PDF that is not password protected.',
   changed: 'The PDF changed. Previous placements were cleared.', signersChanged: 'Signer details changed. Check the assignments; fields belonging to removed or changed emails need reassignment.',
   signer: 'Signer', chooseSigner: 'Choose a signer', type: 'Field type', previous: 'Previous page', next: 'Next page',
   page: 'Page', of: 'of', zoom: 'Zoom', pdfPages: 'PDF pages', fieldPlacements: 'PDF field placements', add: 'Add field at center', fields: 'Placed fields', empty: 'No fields placed yet.',
@@ -116,7 +118,7 @@ export const STRINGS = Object.freeze({
   hint: 'Select a placed field to edit it. Drag it to move it, or use the position and size controls.',
   unassigned: 'Unassigned', invalid: 'Add at least one field and assign every field to a current signer. Complete dropdown choices and field labels.',
   savedError: 'Saved placements could not be restored. Reload the agreement and place the fields again.',
-  sourceMissing: 'The agreement was removed. Upload it again before submitting.', manyFields: 'The placement limit is 500 fields.',
+  sourceMissing: 'Select the agreement PDF again before submitting.', manyFields: 'The placement limit is 500 fields.',
   signature: 'Signature', date: 'Date', text: 'Text', textarea: 'Long text', checkbox: 'Checkbox', dropdown: 'Dropdown', name: 'Full name', email: 'Email', number: 'Number'
 });
 
@@ -134,11 +136,11 @@ export class PDFSignatureMapper {
     this.sdk = sdk;
     this.settings = sdk.getWidgetSettings?.() || {};
     this.settings.nameColumn ||= 'Name'; this.settings.emailColumn ||= 'Email';
-    this.source = createSourceClient(sdk, this.settings);
+    this.source = createSourceClient(sdk, this.settings, () => { if (this.started) void this.refresh(); });
     this.fields = []; this.signers = []; this.pdf = null; this.page = null; this.viewport = null;
     this.pageIndex = 0; this.selectedId = ''; this.sourceKey = ''; this.document = null;
     this.translation = null; this.validSources = false; this.busy = false; this.destroyed = false;
-    this.renderVersion = 0; this.loadVersion = 0; this.saved = null; this.mode = 'ready'; this.signerError = false;
+    this.renderVersion = 0; this.loadVersion = 0; this.saved = null; this.localUpload = null; this.mode = 'waiting'; this.signerError = false;
     this.el = Object.fromEntries([...document.querySelectorAll('[id]')].map(el => [el.id, el]));
     try {
       const saved = typeof ready.value === 'string' && ready.value.trim() ? JSON.parse(ready.value) : null;
@@ -154,10 +156,11 @@ export class PDFSignatureMapper {
   /** Start lifecycle listeners, translation support, resizing and source synchronization. */
   async init() {
     this.bind(); this.translate();
+    try { this.source.start(); } catch (error) { this.status(Object.hasOwn(STRINGS, error.code) ? error.code : 'error'); }
     this.sdk.subscribe('translatable', () => this.sdk.sendTranslatables?.(Object.values(STRINGS)));
     this.sdk.subscribe('translate', data => { this.translation = data; this.translate(); });
     this.sdk.subscribe('submit', () => { void this.submit(); });
-    this.sdk.subscribe('clear', () => { this.clear(); this.started = false; this.el.workspace.hidden = true; this.status('waiting'); this.resize(); });
+    this.sdk.subscribe('clear', () => { this.source.reset(); this.clear(); this.started = false; this.el.workspace.hidden = true; this.status('waiting'); this.resize(); });
     this.resizeObserver = new ResizeObserver(() => {
       this.resize();
       const width = this.el.viewer.clientWidth;
@@ -191,7 +194,7 @@ export class PDFSignatureMapper {
   status(key) {
     this.mode = key;
     this.el.status.textContent = this.t(key);
-    this.el.status.classList.toggle('error', ['error', 'pdfError', 'savedError', 'invalid', 'sourceMissing', 'bridgeMissing', 'sourceFieldsMissing', 'uploadUnavailable', 'signerFieldMissing', 'parentOriginMissing', 'signerInvalid'].includes(key));
+    this.el.status.classList.toggle('error', ['error', 'pdfError', 'savedError', 'invalid', 'sourceMissing', 'sourceFieldsMissing', 'sdkSourceUnavailable', 'sdkSourceTimeout', 'sdkSourceUnsupported', 'pdfSize', 'signerInvalid'].includes(key));
   }
 
   /** Keep the parent iframe tall enough as pages, errors or translations change. */
@@ -204,6 +207,20 @@ export class PDFSignatureMapper {
 
   /** Register controls once; zoom/page changes never change saved coordinates. */
   bind() {
+    this.el.agreement.addEventListener('change', () => {
+      const file = this.el.agreement.files?.[0];
+      // Cancelling a native file dialog does not discard the current mapping.
+      if (!file) return;
+      this.localUpload = { file, name: file.name, size: file.size, key: crypto.randomUUID() };
+      this.el.clearPdf.disabled = false;
+      this.validSources = false;
+      this.started = true;
+      this.el.workspace.hidden = false;
+      void this.refresh(true);
+    });
+    this.el.clearPdf.addEventListener('click', () => {
+      this.clear(); this.el.workspace.hidden = true; this.status('waiting'); this.resize();
+    });
     this.el.refresh.addEventListener('click', async () => {
       if (this.busy) return;
       this.started = true;
@@ -214,7 +231,7 @@ export class PDFSignatureMapper {
     this.el.save.addEventListener('click', async () => {
       while (this.busy && !this.destroyed) await new Promise(resolve => setTimeout(resolve, 30));
       if (this.destroyed) return;
-      await this.refresh();
+      await this.refresh(true);
       if (this.busy) return;
       if (!this.valid()) { this.status('invalid'); return; }
       this.publish(); this.el.workspace.hidden = true; this.status('saved'); this.resize();
@@ -259,11 +276,18 @@ export class PDFSignatureMapper {
    * @param {boolean} force Retry a previously failed PDF load.
    */
   async refresh(force = false) {
-    if (this.busy || this.destroyed) return;
+    if (this.destroyed) return;
+    if (this.busy) { this.refreshPending ||= force; return; }
     this.busy = true;
     try {
-      const snapshot = await this.source.read(force ? '' : this.sourceKey);
-      if (this.destroyed) return;
+      const upload = this.localUpload;
+      this.validSources = false;
+      if (!upload) { this.status('waiting'); return; }
+      // Render the local PDF even when the signer SDK has not returned a value.
+      if (upload.key !== this.sourceKey || (force && !this.pdf)) await this.open(upload);
+      if (!this.pdf || upload.key !== this.localUpload?.key) return;
+      const snapshot = await this.source.read('', force);
+      if (this.destroyed || this.localUpload?.key !== upload.key) return;
       this.validSources = false;
       try {
         const next = parseSigners(snapshot.signers, this.settings);
@@ -273,44 +297,28 @@ export class PDFSignatureMapper {
         }
         this.signerError = false;
       } catch { this.signers = []; this.signerError = true; this.fillSigners(); this.status('signerInvalid'); }
-      const upload = snapshot.upload;
-      if (!upload) {
-        if (this.sourceKey) this.clear();
-        this.status('waiting'); this.publish(); return;
-      }
-      if (upload.key !== this.sourceKey || (force && !this.pdf)) await this.open(upload);
-      this.validSources = Boolean(this.pdf && this.sourceKey === upload.key && this.signers.length && !this.signerError);
+      this.validSources = Boolean(this.pdf && this.sourceKey === this.localUpload?.key && this.signers.length && !this.signerError);
       if (this.signerError) this.status('signerInvalid');
       else if (!this.signers.length && this.pdf) this.status('waiting');
-      else if (this.valid() && ['error', 'invalid', 'sourceMissing', 'waiting'].includes(this.mode)) this.status('ready');
+      else if (this.validSources && ['error', 'invalid', 'sourceMissing', 'waiting', 'sdkSourceUnsupported', 'sdkSourceTimeout', 'signerInvalid'].includes(this.mode)) this.status('ready');
       this.publish();
-    } catch (error) { this.validSources = false; this.status(Object.hasOwn(STRINGS, error.code) ? error.code : 'error'); this.publish(); }
-    finally { this.busy = false; }
+    } catch (error) {
+      this.validSources = false;
+      if (this.localUpload && !this.destroyed) { this.status(Object.hasOwn(STRINGS, error.code) ? error.code : 'error'); this.publish(); }
+    }
+    finally {
+      this.busy = false;
+      if (this.refreshPending && !this.destroyed) {
+        this.refreshPending = false;
+        queueMicrotask(() => { void this.refresh(true); });
+      }
+    }
   }
 
-  /** Fetch a PDF with bounded bytes. A protected/cross-origin URL must allow this browser request.
-   * @param {object} upload @returns {Promise<Uint8Array>}
-   */
+  /** Read only the PDF explicitly selected inside this widget. */
   async readBytes(upload) {
-    // A same-origin parent File belongs to a different realm, so instanceof Blob is insufficient.
-    if (upload.file && typeof upload.file.arrayBuffer === 'function' && Number.isFinite(upload.file.size)) {
-      if (upload.file.size > MAX_BYTES) throw new Error('size');
-      return new Uint8Array(await upload.file.arrayBuffer());
-    }
-    const url = new URL(upload.url);
-    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.origin === location.origin)) throw new Error('protocol');
-    const response = await fetch(url.href, { credentials: 'same-origin', signal: AbortSignal.timeout(20000) });
-    if (!response.ok || !response.body) throw new Error('access');
-    const reader = response.body.getReader(); const chunks = []; let total = 0;
-    try {
-      for (;;) {
-        const { value, done } = await reader.read(); if (done) break;
-        total += value.length; if (total > MAX_BYTES) throw new Error('size'); chunks.push(value);
-      }
-    } finally { await reader.cancel(); }
-    const bytes = new Uint8Array(total); let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-    return bytes;
+    if (!upload.file || upload.file.size > MAX_BYTES || !upload.file.size) throw Object.assign(new Error('size'), { code: 'pdfSize' });
+    return new Uint8Array(await upload.file.arrayBuffer());
   }
 
   /** Load the selected upload and restore only mappings whose SHA-256 matches these exact bytes.
@@ -319,9 +327,16 @@ export class PDFSignatureMapper {
   async open(upload) {
     const version = ++this.loadVersion;
     const hadFields = this.fields.length > 0;
+    const previous = this.document && { document: this.document, fields: this.fields };
+    this.renderVersion++;
     this.status('loading'); this.validSources = false; this.document = null;
     this.fields = []; this.annotations = []; this.selectedId = ''; this.el.picker.close(); this.el.layer.replaceChildren(); this.editor();
     this.renderTask?.cancel();
+    this.page = null; this.viewport = null;
+    this.el.canvas.replaceChildren(); this.el.paper.style.width = ''; this.el.paper.style.height = '';
+    this.el.previous.disabled = true; this.el.next.disabled = true; this.el.add.disabled = true;
+    this.el.page.textContent = ''; this.el.filename.textContent = upload.name;
+    this.renderList();
     if (this.pdf) { await this.pdf.destroy(); this.pdf = null; }
     this.sourceKey = upload.key;
     try {
@@ -338,13 +353,19 @@ export class PDFSignatureMapper {
       this.pdf = pdf;
       this.document = { name: String(upload.name || 'agreement.pdf'), sourceKey: upload.key,
         url: upload.url || null, sha256: hash, pageCount: pdf.numPages };
-      const restoring = this.saved?.document.sha256 === hash;
-      if (restoring) this.fields = validatePlacements(this.saved.fields, pdf.numPages);
+      const restore = this.saved?.document.sha256 === hash ? this.saved : previous?.document.sha256 === hash ? previous : null;
+      const restoring = Boolean(restore);
+      if (restore) this.fields = validatePlacements(restore.fields, pdf.numPages);
       this.saved = null; this.pageIndex = 0;
       this.el.filename.textContent = this.document.name;
       await this.renderPage();
       this.status(hadFields && !restoring ? 'changed' : 'ready');
-    } catch { this.pdf = null; this.document = null; this.fields = []; this.status('pdfError'); }
+    } catch (error) {
+      if (version !== this.loadVersion || this.destroyed) return;
+      if (this.pdf) await this.pdf.destroy();
+      this.pdf = null; this.document = null; this.fields = [];
+      this.status(error.code === 'pdfSize' ? 'pdfSize' : 'pdfError');
+    }
   }
 
   /** Cancel stale renders and draw the current page at the selected zoom. */
@@ -525,14 +546,14 @@ export class PDFSignatureMapper {
 
   /** @returns {boolean} */
   valid() {
-    return Boolean(this.validSources && this.pdf && this.document && this.fields.length && this.fields.every(f =>
+    return Boolean(this.validSources && this.localUpload && this.sourceKey === this.localUpload.key && this.pdf && this.document && this.fields.length && this.fields.every(f =>
       f.label.trim() && this.signers.some(s => s.id === f.signerId) && (f.type !== 'dropdown' || f.options.length > 0)));
   }
 
   /** @returns {object} Stable, language-independent contract for the future signing service. */
   getData() {
     return { schemaVersion: SCHEMA_VERSION, document: this.document, sourceFields: {
-      upload: this.settings.uploadField, signers: this.settings.signersField,
+      upload: this.settings.uploadField || null, signers: this.settings.signersField,
       nameColumn: this.settings.nameColumn, emailColumn: this.settings.emailColumn
     }, signers: this.signers, fields: this.fields };
   }
@@ -546,7 +567,7 @@ export class PDFSignatureMapper {
   async submit() {
     // Wait for an existing source read, then perform a fresh read before final submission.
     while (this.busy && !this.destroyed) await new Promise(resolve => setTimeout(resolve, 30));
-    await this.refresh();
+    await this.refresh(true);
     const valid = this.valid();
     if (!valid) this.status('invalid');
     this.sdk.sendSubmit({ valid, value: JSON.stringify(this.getData()) });
@@ -554,11 +575,13 @@ export class PDFSignatureMapper {
 
   /** Clear mappings on host reset/removal. Existing PDF is destroyed and must be read again. */
   clear() {
+    this.refreshPending = false; this.localUpload = null; this.el.agreement.value = ''; this.el.clearPdf.disabled = true;
     this.loadVersion++; this.renderVersion++; this.renderTask?.cancel();
     if (this.pdf) void this.pdf.destroy();
     this.pdf = null; this.page = null; this.viewport = null; this.document = null; this.sourceKey = '';
     this.annotations = []; this.el.picker.close(); this.fields = []; this.saved = null; this.selectedId = ''; this.validSources = false;
     this.el.canvas.replaceChildren(); this.el.layer.replaceChildren(); this.el.filename.textContent = '';
+    this.el.paper.style.width = ''; this.el.paper.style.height = '';
     this.el.page.textContent = ''; this.el.previous.disabled = true; this.el.next.disabled = true; this.el.add.disabled = true;
     this.editor(); this.renderList(); this.publish();
   }
