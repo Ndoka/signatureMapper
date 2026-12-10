@@ -86,21 +86,21 @@ export function validatePlacements(fields, pageCount) {
 /** All widget-authored UI copy. User input/file names are never sent for translation. */
 export const STRINGS = Object.freeze({
   title: 'Prepare signing fields', intro: 'Select a PDF, click or draw each input area, then choose its type and assignee.',
-  refresh: 'Open / close PDF mapper', save: 'Save mapping', assign: 'Assign field to signer', close: 'Close', saved: 'Mapping saved. Open the mapper to make changes.', waiting: 'Select an agreement PDF to begin. Add assignees here as you map.',
-  loading: 'Opening agreement…', ready: 'Agreement ready. Place the fields each signer needs to complete.',
+  refresh: 'Open PDF', openPdf: 'Open PDF', closePdf: 'Close PDF', pdfControls: 'PDF controls', expand: 'Expand PDF', collapse: 'Exit expanded view', fitPage: 'Fit page', mappingData: 'Mapping data', unassign: 'Remove assignment', fieldRemoved: 'Field deleted.', assignmentRemoved: 'Assignment removed.', save: 'Save mapping', assign: 'Assign field to signer', close: 'Close', saved: 'Mapping saved.', waiting: '',
+  loading: 'Opening agreement…', ready: '',
   error: 'Could not update the PDF mapper. Reopen the mapper and try again.',
   assignees: 'Assignees', addSigner: 'Add assignee', editSigner: 'Edit assignee', deleteSigner: 'Remove assignee',
   signerName: 'Name', signerEmail: 'Email', saveSigner: 'Save assignee', cancel: 'Cancel', applyPicker: 'Apply field',
   duplicateSigner: 'Use a different email address for each assignee.', manySigners: 'The limit is 100 assignees.',
-  emptySigners: 'No assignees yet. Add a name and email here or while mapping a field.',
+  emptySigners: 'No assignees.',
   markerHelp: 'Dot color identifies the assignee. S = signature, I = initials, T = text. Select a dot to edit; hover for field details and coordinates.',
-  selectPdf: 'Select agreement PDF', clearPdf: 'Remove selected PDF',
+  selectPdf: 'Add / replace PDF', clearPdf: 'Remove PDF',
   localHelp: "Select the same PDF you upload in the form's separate upload field. This selection is used for mapping only.",
   pdfSize: 'Choose one PDF no larger than 25 MiB.',
   signerInvalid: 'Complete each assignee name and email, and assign every field.',
   pdfError: 'Could not open the selected PDF. Choose a valid PDF that is not password protected.',
   changed: 'The PDF changed. Previous placements were cleared.', signersChanged: 'Signer details changed. Check the assignments; fields belonging to removed or changed emails need reassignment.',
-  signer: 'Signer', chooseSigner: 'Choose a signer', type: 'Field type', previous: 'Previous page', next: 'Next page',
+  signer: 'Signer', chooseSigner: 'Choose a signer', type: 'Field type', previous: '‹ Previous', next: 'Next ›',
   page: 'Page', of: 'of', zoom: 'Zoom', pdfPages: 'PDF pages', fieldPlacements: 'PDF field placements', add: 'Add field at center', fields: 'Placed fields', empty: 'No fields placed yet.',
   label: 'Field label', required: 'Required', options: 'Dropdown choices (one per line)', remove: 'Delete selected field',
   x: 'Left (%)', y: 'Top (%)', width: 'Width (%)', height: 'Height (%)', selected: 'Selected field',
@@ -154,13 +154,25 @@ export class PDFSignatureMapper {
       if (width !== this.viewerWidth) { this.viewerWidth = width; void this.renderPage(); }
     });
     this.resizeObserver.observe(this.el.root);
+    this.resizeObserver.observe(this.el.viewer);
+    this.fullscreenHandler = () => {
+      const active = document.fullscreenElement === this.el.viewerShell;
+      if (active || this.wasFullscreen) this.setExpanded(active);
+      this.wasFullscreen = active;
+    };
+    this.escapeHandler = event => {
+      if (event.key === 'Escape' && this.expanded && !document.fullscreenElement && !this.el.picker.open && !this.el.signerDialog.open) this.setExpanded(false);
+    };
+    document.addEventListener('fullscreenchange', this.fullscreenHandler);
+    document.addEventListener('keydown', this.escapeHandler);
+    this.renderMapping();
     this.sdk.sendTranslate?.();
     this.resize();
   }
 
   /** Resolve current language safely. @param {string} key @returns {string} */
   t(key) {
-    const text = STRINGS[key] || key;
+    const text = STRINGS[key] ?? key;
     // The public helper dereferences data.dictionary before its internal try/catch.
     // Startup has no dictionary yet, and language events may omit one.
     if (!this.translation?.dictionary || typeof window.JFWidgetTranslation?.getTranslation !== 'function') return text;
@@ -181,15 +193,66 @@ export class PDFSignatureMapper {
     if (this.el.signerDialog.open) this.el.signerTitle.textContent = this.t(this.editingSignerId ? 'editSigner' : 'addSigner');
   }
 
-  /** @param {string} key */
+  /** All authored messages are shown at the bottom; errors also use the SDK. */
   status(key) {
     this.mode = key;
-    this.el.status.textContent = this.t(key);
-    this.el.status.classList.toggle('error', ['error', 'pdfError', 'savedError', 'invalid', 'sourceMissing', 'duplicateSigner', 'manySigners', 'pdfSize', 'signerInvalid'].includes(key));
+    const message = this.t(key);
+    const error = ['error', 'pdfError', 'savedError', 'invalid', 'sourceMissing', 'duplicateSigner', 'manySigners', 'pdfSize', 'signerInvalid'].includes(key);
+    this.el.status.textContent = message; this.el.status.hidden = !message;
+    this.el.status.classList.toggle('error', error);
+    if (error && message !== this.sdkError) {
+      const show = this.sdk.showErrorMessage || this.sdk.showWidgetError;
+      show?.call(this.sdk, message); this.sdkError = message;
+    } else if (!error && this.sdkError) {
+      const hide = this.sdk.hideErrorMessage || this.sdk.hideWidgetError;
+      hide?.call(this.sdk); this.sdkError = '';
+    }
+    this.resize();
+  }
+
+  updateControls() {
+    this.el.refresh.textContent = this.t(this.el.workspace.hidden ? 'openPdf' : 'closePdf');
+    this.el.refresh.disabled = !this.localUpload || this.busy;
+    this.el.save.disabled = !this.localUpload || this.busy;
+    this.el.expand.disabled = !this.pdf || this.el.workspace.hidden;
+    this.el.expand.textContent = this.t(this.expanded ? 'collapse' : 'expand');
+    this.el.expand.setAttribute('aria-pressed', String(Boolean(this.expanded)));
+    this.el.exitExpand.hidden = !this.expanded;
+  }
+
+  setExpanded(value) {
+    this.expanded = value;
+    this.el.viewerShell.classList.toggle('expanded', value);
+    // A bounded screen-based height avoids iframe resize loops involving vh units.
+    this.el.viewerShell.style.setProperty('--expanded-height', `${Math.max(640, Math.min(1200, screen.availHeight || 900))}px`);
+    this.updateControls(); this.resize();
+    requestAnimationFrame(() => { if (!this.destroyed) void this.renderPage(); });
+  }
+
+  async toggleExpanded() {
+    if (this.expanded) {
+      if (document.fullscreenElement === this.el.viewerShell) await document.exitFullscreen();
+      this.setExpanded(false); return;
+    }
+    this.setExpanded(true);
+    try { await this.el.viewerShell.requestFullscreen?.(); }
+    catch { /* Embedded hosts may disallow fullscreen; keep the expanded inline view. */ }
+  }
+
+  renderMapping() {
+    this.el.mappingData.textContent = JSON.stringify(this.getData(), null, 2);
+  }
+
+  removeField(unassign = false) {
+    const field = this.selected(); if (!field) return;
+    if (unassign) field.signerId = '';
+    else { this.fields = this.fields.filter(f => f.id !== field.id); this.selectedId = ''; }
+    this.el.picker.close(); this.editor(); this.status(unassign ? 'assignmentRemoved' : 'fieldRemoved'); this.commit();
   }
 
   /** Keep the parent iframe tall enough as pages, errors or translations change. */
   resize() {
+    this.updateControls();
     const height = Math.ceil(this.el.root.getBoundingClientRect().height) + 8;
     if (height === this.lastHeight) return;
     this.lastHeight = height;
@@ -198,6 +261,12 @@ export class PDFSignatureMapper {
 
   /** Register controls once; zoom/page changes never change saved coordinates. */
   bind() {
+    this.el.selectPdf.addEventListener('click', () => this.el.agreement.click());
+    this.el.expand.addEventListener('click', () => { void this.toggleExpanded(); });
+    this.el.exitExpand.addEventListener('click', () => { void this.toggleExpanded(); });
+    this.el.mappingPanel.addEventListener('toggle', () => this.resize());
+    for (const key of ['unassign', 'pickerUnassign']) this.el[key].addEventListener('click', () => this.removeField(true));
+    this.el.pickerRemove.addEventListener('click', () => this.removeField());
     this.el.agreement.addEventListener('change', () => {
       const file = this.el.agreement.files?.[0];
       // Cancelling a native file dialog does not discard the current mapping.
@@ -230,14 +299,16 @@ export class PDFSignatureMapper {
     this.el.closePicker.addEventListener('click', () => this.el.picker.close());
     this.el.applyPicker.addEventListener('click', () => {
       const field = this.selected();
-      if (!field || !this.el.pickerSigner.reportValidity()) return;
+      if (!field) return;
+      if (!this.el.pickerSigner.checkValidity()) { this.status('signerInvalid'); return; }
       if (field.label === FIELD_TYPES[field.type]) field.label = FIELD_TYPES[this.el.pickerType.value];
       field.type = this.el.pickerType.value; field.signerId = this.el.pickerSigner.value;
-      this.editor(); this.commit(); this.el.picker.close();
+      this.editor(); this.status('ready'); this.commit(); this.el.picker.close();
     });
     this.el.addSigner.addEventListener('click', () => this.openSigner());
     this.el.pickerAddSigner.addEventListener('click', () => this.openSigner());
-    this.el.cancelSigner.addEventListener('click', () => this.el.signerDialog.close());
+    this.el.cancelSigner.addEventListener('click', () => { this.el.signerDialog.close(); this.status(this.pdf ? 'ready' : 'waiting'); this.publish(); });
+    this.el.signerDialog.addEventListener('cancel', () => { this.status(this.pdf ? 'ready' : 'waiting'); this.publish(); });
     this.el.signerForm.addEventListener('submit', event => { event.preventDefault(); this.saveSigner(); });
     this.el.previous.addEventListener('click', () => { this.pageIndex--; void this.renderPage(); });
     this.el.next.addEventListener('click', () => { this.pageIndex++; void this.renderPage(); });
@@ -262,9 +333,7 @@ export class PDFSignatureMapper {
       const field = this.selected(); const value = Number(this.el[key].value);
       if (field && Number.isFinite(value)) { field.box = clampBox({ ...field.box, [key]: value / 100 }); this.updateRect(field); this.commit(); this.editor(); }
     });
-    this.el.remove.addEventListener('click', () => {
-      this.fields = this.fields.filter(f => f.id !== this.selectedId); this.selectedId = ''; this.editor(); this.commit();
-    });
+    this.el.remove.addEventListener('click', () => this.removeField());
     this.el.layer.addEventListener('pointerdown', event => this.pointerStart(event));
   }
 
@@ -290,7 +359,7 @@ export class PDFSignatureMapper {
       if (this.localUpload && !this.destroyed) { this.status(Object.hasOwn(STRINGS, error.code) ? error.code : 'error'); this.publish(); }
     }
     finally {
-      this.busy = false;
+      this.busy = false; this.updateControls();
       if (this.refreshPending && !this.destroyed) {
         this.refreshPending = false;
         queueMicrotask(() => { void this.refresh(true); });
@@ -364,7 +433,7 @@ export class PDFSignatureMapper {
       if (version !== this.renderVersion) return;
       const base = page.getViewport({ scale: 1 });
       const available = Math.max(200, this.el.viewer.clientWidth - 24);
-      const scale = available / base.width * Number(this.el.zoom.value || 1);
+      const scale = this.el.zoom.value === 'page' ? Math.min(available / base.width, Math.max(100, this.el.viewer.clientHeight - 116) / base.height) : available / base.width * Number(this.el.zoom.value || 1);
       const viewport = page.getViewport({ scale });
       const canvas = document.createElement('canvas');
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
@@ -464,7 +533,7 @@ export class PDFSignatureMapper {
     this.editingSignerId = id;
     const signer = this.signers.find(s => s.id === id);
     this.el.signerName.value = signer?.name || ''; this.el.signerEmail.value = signer?.email || '';
-    this.el.signerEmail.setCustomValidity(''); this.el.signerError.textContent = '';
+    this.el.signerEmail.setCustomValidity('');
     this.el.signerTitle.textContent = this.t(signer ? 'editSigner' : 'addSigner');
     if (!this.el.signerDialog.open) this.el.signerDialog.showModal();
     this.el.signerName.focus();
@@ -474,11 +543,11 @@ export class PDFSignatureMapper {
     this.el.signerEmail.setCustomValidity('');
     const name = this.el.signerName.value.trim(), email = this.el.signerEmail.value.trim();
     if (!name) { this.el.signerName.value = ''; }
-    if (!this.el.signerForm.reportValidity()) return;
+    if (!this.el.signerForm.checkValidity()) { this.status('signerInvalid'); return; }
     if (this.signers.some(s => s.id !== this.editingSignerId && s.email.toLowerCase() === email.toLowerCase())) {
-      this.el.signerError.textContent = this.t('duplicateSigner'); return;
+      this.status('duplicateSigner'); return;
     }
-    if (!this.editingSignerId && this.signers.length >= 100) { this.el.signerError.textContent = this.t('manySigners'); return; }
+    if (!this.editingSignerId && this.signers.length >= 100) { this.status('manySigners'); return; }
     const signer = this.signers.find(s => s.id === this.editingSignerId);
     const id = signer?.id || crypto.randomUUID();
     if (signer) Object.assign(signer, {name, email}); else this.signers.push({id, name, email});
@@ -487,7 +556,7 @@ export class PDFSignatureMapper {
       const selected = this.el.pickerType.value;
       this.openPicker(); this.el.pickerType.value = selected; this.el.pickerSigner.value = id;
     }
-    this.el.signerDialog.close(); this.commit();
+    this.el.signerDialog.close(); this.status(this.pdf ? 'ready' : 'waiting'); this.commit();
   }
 
   renderSigners() {
@@ -582,9 +651,9 @@ export class PDFSignatureMapper {
   }
 
   /** Publish after every completed edit; PDF bytes and credentials never enter the answer. */
-  publish() { this.sdk.sendData?.({ value: JSON.stringify(this.getData()) }); }
+  publish() { this.renderMapping(); this.sdk.sendData?.({ value: JSON.stringify(this.getData()) }); }
   /** Update the view and answer together. */
-  commit() { if (this.valid() && this.mode === 'invalid') this.status('ready'); this.drawFields(); this.renderList(); this.publish(); this.resize(); }
+  commit() { if (this.mode === 'saved' || (this.valid() && this.mode === 'invalid')) this.status('ready'); this.drawFields(); this.renderList(); this.publish(); this.resize(); }
 
   /** Recheck the selected document before returning a validated mapping. */
   async submit() {
@@ -598,6 +667,10 @@ export class PDFSignatureMapper {
 
   /** Clear mappings on host reset/removal. Existing PDF is destroyed and must be read again. */
   clear() {
+    if (this.expanded) {
+      if (document.fullscreenElement === this.el.viewerShell) void document.exitFullscreen();
+      this.setExpanded(false);
+    }
     this.refreshPending = false; this.localUpload = null; this.el.agreement.value = ''; this.el.clearPdf.disabled = true;
     this.loadVersion++; this.renderVersion++; this.renderTask?.cancel();
     if (this.pdf) void this.pdf.destroy();
@@ -611,7 +684,9 @@ export class PDFSignatureMapper {
 
   /** Release PDF workers and observers when the iframe unloads. */
   destroy() {
-    this.destroyed = true; this.resizeObserver?.disconnect(); this.clear();
+    this.destroyed = true; this.resizeObserver?.disconnect();
+    document.removeEventListener('fullscreenchange', this.fullscreenHandler);
+    document.removeEventListener('keydown', this.escapeHandler); this.clear();
   }
 }
 // ── Widget entry point ───────────────────────────────────────────────────────
