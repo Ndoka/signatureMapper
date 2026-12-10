@@ -1,97 +1,57 @@
 # PDF Signature Mapper
 
-A browser-only PDF field-placement widget. Plain JavaScript with JSDoc; no build step, package manager, framework, demo harness, or test files.
+A static, browser-only widget hosted on GitHub Pages. All integration code runs inside the widget iframe using the public JFCustomWidget SDK. No parent-form script or build step is required.
 
-## Files
+## Files and deployment
 
-- `index.html` — widget interface and inline styles.
-- `main.js` — our field editor, signer parsing, validation, coordinates, saved value, and widget lifecycle.
-- `form-bridge.js` — our form-source reader and small origin-checked cross-frame connection.
-- `pdf.mjs`, `pdf.worker.mjs` — unmodified public Mozilla PDF.js 5.6.205 browser libraries.
-- `PDFJS-LICENSE.txt` — PDF.js Apache 2.0 license.
-- `.nojekyll` — direct static hosting on GitHub Pages.
+Upload `index.html`, `main.js`, `sdk-sources.js`, `pdf.mjs`, `pdf.worker.mjs`, `PDFJS-LICENSE.txt`, and `.nojekyll` to the repository root. Enable GitHub Pages for that branch/root and use its HTTPS `index.html` URL as the widget URL. The PDF.js libraries are public Mozilla PDF.js 5.6.205; optional fonts, CMaps and WASM load from the matching jsDelivr release. The public widget SDK loads from Jotform's CDN.
 
-No Jotform repository packages, proprietary vendored code, generated application bundles, source maps, npm files, build scripts, test implementations, or demo adapters are included. The HTML loads Jotform's **publicly distributed widget SDK** from its official CDN solely for the documented `JFCustomWidget`/translation connection. Its implementation is not copied into this project.
+For this update replace **index.html**, **main.js**, and **README.md**, and **sdk-sources.js**. `form-bridge.js` is no longer imported or required. Remove any previously installed parent-side bridge script. The PDF libraries and license are unchanged. Reload the form after Pages finishes deployment.
 
-The PDF renderer and worker are local. Additional fonts, character maps and WASM decoders are loaded as needed from the matching public PDF.js release at `https://cdn.jsdelivr.net/npm/pdfjs-dist@5.6.205/`. No PDF contents are uploaded to that CDN. Our application code does not contain account credentials or send signing invitations.
-
-## Hosting
-
-Upload the individual files to your repository root. In GitHub **Settings → Pages**, choose **Deploy from a branch**, your branch, and **/(root)**. Register the resulting `https://YOUR-ACCOUNT.github.io/YOUR-REPOSITORY/index.html` as the widget URL. There is no compilation step: edit the HTML/JavaScript directly. Use HTTPS or localhost; opening the HTML as `file://` cannot run this module-based widget reliably.
-
-## Widget settings
+## Settings
 
 | Setting | Value |
 | --- | --- |
-| `uploadField` | PDF upload question ID, input ID, unique input name, or exact visible field label. Example: `10` or `Agreement`. |
-| `signersField` | Configurable List question ID, input ID, unique name, or exact label. Example: `11` or `Signers`. |
-| `nameColumn` | Configurable List name column; defaults to `Name`. |
-| `emailColumn` | Configurable List email column; defaults to `Email`. |
-| `parentOrigin` | Exact form origin, e.g. `https://company.jotform.com`, if it cannot be inferred. |
+| `uploadField` | Optional ID of the separate form upload question, retained only as metadata in the mapping answer. The widget does not read or validate that question. |
+| `signersField` | Signer Configurable List question ID, e.g. `3`. |
+| `nameColumn` | JSON row name column; defaults to `Name`. |
+| `emailColumn` | JSON row email column; defaults to `Email`. |
 
-Use question IDs when possible; visible labels can change or be duplicated. The signer list must contain JSON rows with the configured columns. Example: `[{"Name":"Alex","Email":"alex@example.com"}]`. Empty rows are ignored; partial rows and duplicate emails are rejected. Changing an email requires reassignment of its old fields. Name changes and row reordering preserve assignments.
+Signer answers must be JSON rows such as `[{"Name":"Alex","Email":"alex@example.com"}]`. Empty rows are ignored. Incomplete rows and duplicate emails are rejected. Names/emails remain in canonical saved data and are not translated.
 
-The existing File Upload field remains outside this widget. One PDF at a time, up to 25 MiB. Password-protected PDFs are not supported.
+## Selecting the agreement
 
-## Reading the surrounding form
+Choose the agreement using **Select agreement PDF** inside the widget. Selection opens the editor and reads PDF bytes directly from the local File. No PDF URL, upload listener, parent-side script or cross-origin download is required. One PDF at a time, up to 25 MiB; password-protected PDFs are unsupported. **Remove selected PDF** clears the selection and map. Cancelling the native picker preserves the current document.
 
-The widget reads only the two configured questions.
+This is a local selection for preview/mapping, not an upload. The user must separately upload the same document through the form's File Upload question. The widget neither populates that upload nor verifies that the two selections match. The saved SHA-256 lets a downstream service verify that the uploaded document is the document used for mapping. A file must be selected again after reload/edit; browser file selections cannot be restored from saved JSON. Reselecting the same PDF bytes preserves/restores the map; different bytes clear the previous placements even if the filename is unchanged.
 
-- **Same origin:** the mapper can read the selected File and the Configurable List hidden answer directly from its parent form.
-- **Different origins:** install our small bridge in the document that actually contains the questions. Merely configuring settings does not bypass browser origin restrictions. Installing this only on an outer website will not grant access to a separately hosted form iframe.
+## SDK signer connection
 
-```html
-<script type="module">
-  import { installPDFSignatureMapperBridge } from 'https://YOUR-ACCOUNT.github.io/YOUR-REPOSITORY/form-bridge.js?v=20261209-sources3';
+Only the signer question is read through the SDK. With `signersField: "3"`, the widget registers `JFCustomWidget.listenFromField('input_3', 'change', callback)` at ready. It also requests an initial signer value with `getFieldsValueById(['3'], callback)` when opened and on explicit retries, Save and submission. The separate upload question is never requested. Change callbacks update cached signer values; periodic synchronization does not register more listeners or bulk captures.
 
-  const cleanup = installPDFSignatureMapperBridge({
-    iframe: document.getElementById('customFieldFrame_5'),
-    uploadField: '4',
-    signersField: '3'
-  });
-  window.addEventListener('pagehide', cleanup, { once: true });
-</script>
-```
-
-Replace the iframe ID with the actual mapper iframe ID. The bridge uses only standard browser APIs. It verifies the exact widget origin and source window; the widget verifies the exact parent origin, source window and request ID. No wildcard messaging is used, and the child cannot choose different source fields. Unchanged PDFs are not repeatedly cloned. Hosted forms must support an approved way to install this parent-side script; the widget cannot add it by itself.
-
-Already-uploaded PDFs may be read from PDF links/hidden values in the upload question. The browser must have permission to retrieve those URLs; protected or cross-origin downloads may require an authorized integration. There is no proxy/backend in this widget.
+The locally checked host SDK excludes `control_widget` from bulk capture and returns an empty value without a type. The adapter preserves any answer received through the listener instead of replacing it with that rejected capture. If the signer list was filled before the widget loaded and initial capture is unsupported, update the signer list after the widget has loaded. A missing/invalid signer answer prevents saving/submission, but does not prevent local PDF preview. Actual signer events and translation-editor behavior still need validation on the target form.
 
 ## Placing and saving fields
 
-Click **Open / close PDF mapper** to load the PDF from the configured upload question and expand the editor. Click a PDF form input/signature area to open a small signer picker. Choosing a signer immediately saves that assignment to the widget answer. Continue through the pages, then click **Save mapping** at the bottom to validate and collapse the editor. Reopen it to make changes. The iframe requests a new height as content expands, collapses, wraps, or changes page/zoom.
+Selecting a PDF expands the editor. Use **Open / close PDF mapper** to collapse or reopen it without changing the selected file. Click a PDF form input/signature area to open a small signer picker. Choosing a signer immediately saves that assignment to the widget answer. Continue through the pages, then click **Save mapping** at the bottom to validate and collapse the editor. Reopen it to make changes. The iframe requests a new height as content expands, collapses, wraps, or changes page/zoom.
 
 Existing AcroForm fields are shown as clickable targets. Printed lines and scanned PDFs have no interactive field metadata: choose a type and click or drag a box over each area manually. A picker opens for each new box. Drag a placed field to move it. The inspector changes its label, type, required flag, position and size. Keyboard users can select targets, use the field list, add a centered field, and use numeric controls. Types: signature, date, text, long text, checkbox, dropdown, full name, email and number. Dropdown choices are saved explicitly. Initials and compound subfield layouts are not included in this version.
 
 The widget submits a JSON string with:
 
 - `schemaVersion: 1`.
-- `document`: uploaded name, source reference, SHA-256 and page count.
+- `document`: locally selected name, selection identifier, SHA-256 and page count. `url` is null; file bytes are not saved.
 - `sourceFields`: configured source questions and column names.
 - `signers`: stable email-based IDs, names and emails.
 - `fields`: ID, type, label, signer ID, required flag, zero-based page index, normalized top-left box, PDF rectangle and choices.
 
-`box` records fractions of the displayed page; `pdfRect` is `[left, bottom, right, top]` in the original PDF user space. PDF.js's viewport transform accounts for zoom, rotation and CropBox offsets. Replacing/removing the PDF clears its fields. Saved fields restore only when the reloaded PDF's SHA-256 matches. All fields must belong to current signers before submission. Limits: 100 signers and 500 placements.
+`box` records fractions of the displayed page; `pdfRect` is `[left, bottom, right, top]` in the original PDF user space. PDF.js's viewport transform accounts for zoom, rotation and CropBox offsets. Replacing the PDF with different bytes or removing it clears its fields. Saved fields restore only when the reloaded PDF's SHA-256 matches. All fields must belong to current signers before submission. Limits: 100 signers and 500 placements.
 
 This JSON is a placement map, **not** a Jotform Sign request body. A separate trusted service must retrieve and verify the uploaded PDF, validate the mapping, create actual Sign fields, assign signers and send invitations. No API keys belong in this widget.
 
 All widget-authored UI strings are registered together in `main.js`. Public widget translation hooks update interface text without translating names, emails, filenames, user labels or saved canonical IDs. Live Enterprise integration and language-editor behavior still need validation on the target form.
 
 
-## Updating an existing GitHub deployment
+## Verification
 
-Replace **index.html**, **main.js**, **form-bridge.js**, and **README.md** in your repository root. The PDF libraries, license and `.nojekyll` are unchanged. No build is required.
-
-For the reported configuration, `uploadField: "4"`, `signersField: "3"`, and mapper `qid: "5"` are valid question selectors. The bridge example above uses these IDs; verify that the actual iframe ID is `customFieldFrame_5`. The literal strings `"undefined"` for portal/agent flags do not affect this widget. `ref` is accepted as a fallback parent origin; use `parentOrigin` with the exact form origin if origin inference fails.
-
-A GitHub Pages iframe cannot read a Jotform document directly. The bridge must run inside the document containing questions 3 and 4, after the mapper iframe exists. If it is absent or installed only on an outer website, opening the mapper will report a source error. Settings alone cannot install it. The signer list defaults to columns `Name` and `Email`; configure `nameColumn` and `emailColumn` if yours differ.
-
-Local verification covered collapsed/expanded resizing, a generated PDF AcroForm target, signer-picker assignment, validation and Save using Chrome with a stub widget SDK. Target Jotform deployment, actual signer-list format, translations, protected upload URLs and parent-form resize handling still require validation on the real form.
-
-
-Startup fix (2026-12-09): `main.js` now waits for a translation dictionary before calling the public translation helper, which does not accept `null`. `index.html` includes fallback button/status text and a versioned script URL. For this fix replace these two files together. A failed initialization also displays a visible error.
-
-
-Source-reader fix (2026-12-09): replace `index.html`, `main.js`, and `form-bridge.js` together. Update the parent form's bridge import URL with `?v=20261209-sources3` to avoid its cached copy, reload the form, then select the PDF again. The bridge now captures selected Files before Jotform replaces its file input, and retains them only while the corresponding upload row exists. A completed upload response containing `filename` and `fileServer` is metadata, not a download URL; the mapper does not construct a download URL from it. Existing uploads without accessible bytes or a real PDF URL report `uploadUnavailable`. A missing/nonresponding bridge reports `bridgeMissing`; missing questions, signer-answer access, and invalid signer JSON have separate messages.
-
-Cross-origin Chrome verification used two separate origins and the actual source adapter: selected-file capture after input removal, signer answer transfer, upload deletion, filename-token rejection, unavailable upload diagnostics and bridge timeout all passed. This does not verify a deployed form or its installed bridge.
+Local Chrome checks passed for local file selection and preview with unavailable signer capture, signer-change recovery, assignment dialog and Save, same-file preservation, different-file clearing, removal, invalid/oversized PDFs, saved-map restoration by hash, SDK reset, expanding/collapsing frame heights, and a 375px viewport without page overflow. Tests used a generated AcroForm PDF and a stub SDK with the locally verified callback shapes. JavaScript syntax and unsafe DOM sink scans also passed. These checks do not validate the deployed form/CDN, live signer events or builder translation editor.
