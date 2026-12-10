@@ -12,11 +12,16 @@
   dialog{border:1px solid var(--border);border-radius:8px;padding:20px;width:min(360px,90vw)}dialog::backdrop{background:#0005}dialog button{margin-top:12px}#save{margin-top:16px;background:var(--accent);color:white}
   </style>
   <script src="https://cdn.jotfor.ms/s/umd/latest/for-custom-widgets.js"></script>
-  <script type="module" src="main.js?v=20261209-sources3"></script>
+  <script type="module" src="main.js?v=20261210-local5"></script>
 </head>
 <body>
 <main id="root">
   <header><h1 data-text="title">Prepare signing fields</h1><p data-text="intro"></p></header>
+  <label for="agreement"><span data-text="selectPdf">Select agreement PDF</span>
+    <input id="agreement" type="file" accept="application/pdf,.pdf" aria-describedby="agreementHelp">
+  </label>
+  <p id="agreementHelp" class="hint" data-text="localHelp">Select the same PDF you upload in the form's separate upload field. This selection is used for mapping only.</p>
+  <button id="clearPdf" type="button" data-text="clearPdf" disabled>Remove selected PDF</button>
   <div class="source-bar"><span id="filename"></span><button id="refresh" type="button" data-text="refresh">Open / close PDF mapper</button></div>
   <p id="status" role="status" aria-live="polite" data-text="waiting">Connecting to the form…</p>
   <section id="workspace" hidden>
