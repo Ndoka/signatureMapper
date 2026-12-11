@@ -82,6 +82,21 @@ export function validatePlacements(fields, pageCount) {
   });
 }
 
+/** Small stroke icons built with DOM APIs, with accessible labels on their buttons. */
+const ICONS = Object.freeze({
+  upload: ['M12 16V3', 'm7 8 5-5 5 5', 'M4 16v5h16v-5'],
+  fileMinus: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z', 'M14 2v6h6', 'M8 15h8'],
+  eye: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z', 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'],
+  eyeOff: ['m3 3 18 18', 'M10.6 5.1 12 5c6.5 0 10 7 10 7a20 20 0 0 1-3 3.8', 'M6.3 6.3A21 21 0 0 0 2 12s3.5 7 10 7a13 13 0 0 0 5.7-1.3', 'M9.9 9.9a3 3 0 0 0 4.2 4.2'],
+  maximize: ['M8 3H3v5', 'M16 3h5v5', 'M21 16v5h-5', 'M8 21H3v-5'],
+  minimize: ['M3 8h5V3', 'M16 3v5h5', 'M21 16h-5v5', 'M8 21v-5H3'],
+  chevronLeft: ['m15 6-6 6 6 6'], chevronRight: ['m9 6 6 6-6 6'],
+  personPlus: ['M15 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0', 'M3 21v-2a6 6 0 0 1 12-1', 'M19 14v8', 'M15 18h8'],
+  edit: ['m16 3 5 5-12 12-6 1 1-6Z', 'm14 5 5 5'],
+  trash: ['M3 6h18', 'M9 6V3h6v3', 'M5 6l1 15h12l1-15', 'M10 10v7', 'M14 10v7'],
+  close: ['m6 6 12 12', 'M18 6 6 18']
+});
+
 // ── Interface strings ───────────────────────────────────────────────────────
 /** All widget-authored UI copy. User input/file names are never sent for translation. */
 export const STRINGS = Object.freeze({
@@ -100,8 +115,8 @@ export const STRINGS = Object.freeze({
   signerInvalid: 'Complete each assignee name and email, and assign every field.',
   pdfError: 'Could not open the selected PDF. Choose a valid PDF that is not password protected.',
   changed: 'The PDF changed. Previous placements were cleared.', signersChanged: 'Signer details changed. Check the assignments; fields belonging to removed or changed emails need reassignment.',
-  signer: 'Signer', chooseSigner: 'Choose a signer', type: 'Field type', previous: '‹ Previous', next: 'Next ›',
-  page: 'Page', of: 'of', zoom: 'Zoom', pdfPages: 'PDF pages', fieldPlacements: 'PDF field placements', add: 'Add field at center', fields: 'Placed fields', empty: 'No fields placed yet.',
+  signer: 'Assignee', chooseSigner: 'Choose a signer', type: 'Field type', previous: 'Previous page', next: 'Next page',
+  page: 'Page', of: 'of', zoom: 'Zoom', pdfPages: 'PDF pages', fieldPlacements: 'PDF field placements', add: 'Add field', fields: 'Placed fields', empty: 'No fields placed yet.',
   label: 'Field label', required: 'Required', options: 'Dropdown choices (one per line)', remove: 'Delete selected field',
   x: 'Left (%)', y: 'Top (%)', width: 'Width (%)', height: 'Height (%)', selected: 'Selected field',
   hint: 'Click or draw an input area. Drag a dot to move its field; use the position and size controls to adjust its bounds.',
@@ -124,6 +139,7 @@ export class PDFSignatureMapper {
   constructor(sdk, ready) {
     this.sdk = sdk;
     this.settings = sdk.getWidgetSettings?.() || {};
+    this.showMappingData = this.settings.showMappingData === true || this.settings.showMappingData === 'true';
     this.fields = []; this.signers = []; this.pdf = null; this.page = null; this.viewport = null;
     this.pageIndex = 0; this.selectedId = ''; this.sourceKey = ''; this.document = null;
     this.translation = null; this.validSources = false; this.busy = false; this.destroyed = false;
@@ -185,12 +201,27 @@ export class PDFSignatureMapper {
   translate() {
     document.querySelectorAll('[data-text]').forEach(el => { el.textContent = this.t(el.dataset.text); });
     document.querySelectorAll('[data-aria]').forEach(el => { el.setAttribute('aria-label', this.t(el.dataset.aria)); });
-    this.fillTypes(); this.fillSigners(); this.renderSigners(); this.status(this.mode); this.drawFields(); this.renderList(); this.resize();
+    this.renderIcons(); this.fillTypes(); this.fillSigners(); this.renderSigners(); this.status(this.mode); this.drawFields(); this.renderList(); this.resize();
     if (this.el.picker.open) {
       const type = this.el.pickerType.value, signer = this.el.pickerSigner.value;
       this.openPicker(); this.el.pickerType.value = type; this.el.pickerSigner.value = signer;
     }
     if (this.el.signerDialog.open) this.el.signerTitle.textContent = this.t(this.editingSignerId ? 'editSigner' : 'addSigner');
+  }
+
+  setIcon(button, icon, label) {
+    button.classList.add('icon-button');
+    button.title = label; button.setAttribute('aria-label', label);
+    if (button.dataset.renderedIcon === icon) return;
+    button.dataset.renderedIcon = icon;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    for (const [key, value] of Object.entries({viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false'})) svg.setAttribute(key, value);
+    for (const d of ICONS[icon] || ICONS.close) { const path = document.createElementNS(svg.namespaceURI, 'path'); path.setAttribute('d', d); svg.append(path); }
+    button.replaceChildren(svg);
+  }
+
+  renderIcons() {
+    document.querySelectorAll('[data-icon][data-label]').forEach(button => this.setIcon(button, button.dataset.icon, this.t(button.dataset.label)));
   }
 
   /** All authored messages are shown at the bottom; errors also use the SDK. */
@@ -211,13 +242,12 @@ export class PDFSignatureMapper {
   }
 
   updateControls() {
-    this.el.refresh.textContent = this.t(this.el.workspace.hidden ? 'openPdf' : 'closePdf');
+    this.setIcon(this.el.refresh, this.el.workspace.hidden ? 'eye' : 'eyeOff', this.t(this.el.workspace.hidden ? 'openPdf' : 'closePdf'));
     this.el.refresh.disabled = !this.localUpload || this.busy;
     this.el.save.disabled = !this.localUpload || this.busy;
     this.el.expand.disabled = !this.pdf || this.el.workspace.hidden;
-    this.el.expand.textContent = this.t(this.expanded ? 'collapse' : 'expand');
+    this.setIcon(this.el.expand, this.expanded ? 'minimize' : 'maximize', this.t(this.expanded ? 'collapse' : 'expand'));
     this.el.expand.setAttribute('aria-pressed', String(Boolean(this.expanded)));
-    this.el.exitExpand.hidden = !this.expanded;
   }
 
   setExpanded(value) {
@@ -240,6 +270,8 @@ export class PDFSignatureMapper {
   }
 
   renderMapping() {
+    this.el.mappingPanel.hidden = !this.showMappingData;
+    if (!this.showMappingData) { this.el.mappingData.textContent = ''; return; }
     this.el.mappingData.textContent = JSON.stringify(this.getData(), null, 2);
   }
 
@@ -263,7 +295,6 @@ export class PDFSignatureMapper {
   bind() {
     this.el.selectPdf.addEventListener('click', () => this.el.agreement.click());
     this.el.expand.addEventListener('click', () => { void this.toggleExpanded(); });
-    this.el.exitExpand.addEventListener('click', () => { void this.toggleExpanded(); });
     this.el.mappingPanel.addEventListener('toggle', () => this.resize());
     for (const key of ['unassign', 'pickerUnassign']) this.el[key].addEventListener('click', () => this.removeField(true));
     this.el.pickerRemove.addEventListener('click', () => this.removeField());
@@ -568,9 +599,9 @@ export class PDFSignatureMapper {
       const dot = document.createElement('span'); dot.className = 'color-key'; dot.style.background = signerColor(signer.id); dot.setAttribute('aria-hidden', 'true');
       const text = document.createElement('span'); text.textContent = `${signer.name} (${signer.email})`;
       info.append(dot, text);
-      const edit = document.createElement('button'); edit.type = 'button'; edit.textContent = this.t('editSigner');
+      const edit = document.createElement('button'); edit.type = 'button'; this.setIcon(edit, 'edit', `${this.t('editSigner')}: ${signer.name}`);
       edit.addEventListener('click', () => this.openSigner(signer.id));
-      const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = this.t('deleteSigner');
+      const remove = document.createElement('button'); remove.type = 'button'; this.setIcon(remove, 'trash', `${this.t('deleteSigner')}: ${signer.name}`);
       remove.addEventListener('click', () => {
         this.signers = this.signers.filter(s => s.id !== signer.id);
         for (const field of this.fields) if (field.signerId === signer.id) field.signerId = '';
