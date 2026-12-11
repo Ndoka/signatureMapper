@@ -6,14 +6,17 @@
   <title>PDF Signature Mapper</title>
   <style>
 :root{--text:#2c3345;--muted:#57647e;--border:#c3cad8;--accent:#2e69ff;--active:#f1f5ff;--error:#b42318;--surface:#fff;--page:#ecedf3;font:16px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text);background:var(--surface)}
-*{box-sizing:border-box}body{margin:0}main{padding:12px}h1{font-size:1.2rem;margin:0 0 4px;font-weight:600}h2{font-size:1rem;margin:16px 0 8px}p{margin:4px 0 12px}label{display:flex;flex-direction:column;gap:5px;min-width:0}input,select,textarea,button{font:inherit;color:var(--text)}input:not([type=checkbox]),select,textarea{width:100%;background:var(--surface);border:1px solid var(--border);border-radius:4px;min-height:42px;padding:8px}button{min-height:42px;padding:8px 12px;background:var(--surface);border:1px solid var(--border);border-radius:4px;cursor:pointer}button:hover{background:var(--active)}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}#add{background:var(--accent);color:#fff;border-color:var(--accent)}.source-bar,.pages,.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}.source-bar{justify-content:space-between}#filename{overflow-wrap:anywhere}.tools>label{flex:1 1 200px}.tools>button{align-self:end}.pages{position:absolute;z-index:5;bottom:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 16px);margin:0;padding:8px;border:1px solid var(--border);border-radius:8px;background:#fffffff2;box-shadow:0 2px 10px #0002;justify-content:center;gap:8px}.pages label{flex-direction:row;align-items:center}.pages select{width:auto}#status{padding:10px;background:var(--active);border-radius:4px;overflow-wrap:anywhere}.error{color:var(--error);background:#fff4f4!important}.viewer-shell{position:relative;height:640px;min-height:280px;background:var(--page);border:1px solid var(--border);border-radius:6px;overflow:hidden}.viewer{height:100%;background:var(--page);overflow:auto;padding:16px 16px 100px}.viewer-shell.expanded{height:var(--expanded-height,900px)}.viewer-shell:fullscreen{width:100vw;height:100vh;border:0;border-radius:0}.viewer-shell:fullscreen .viewer{height:100%}.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}#filename{font-size:.875rem;overflow-wrap:anywhere}#feedback{margin-top:16px}#mappingPanel{border:1px solid var(--border);border-radius:4px;padding:10px}summary{cursor:pointer;font-weight:600}#mappingData{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace;margin:10px 0 0}#paper{position:relative;margin:auto;background:var(--surface)}#canvas canvas{display:block}#layer{position:absolute;inset:0;touch-action:none;cursor:crosshair}.field-dot{position:absolute;width:24px;height:24px;min-width:24px;min-height:24px;border:2px solid white;border-radius:50%;padding:0;color:white;font-size:11px;font-weight:700;line-height:20px;text-align:center;transform:translate(-12px,-12px);cursor:move;touch-action:none;box-shadow:0 1px 4px #0007}.field-dot.selected{outline:2px solid var(--accent);outline-offset:2px;z-index:2}.field-dot.missing{border-style:dashed}.selection-region{position:absolute;border:1px dashed var(--accent);background:#2e69ff15;pointer-events:none}.color-key{display:inline-block;flex:none;width:14px;height:14px;border-radius:50%}.signer-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.signer-info{display:flex;align-items:center;gap:8px;flex:1 1 200px;min-width:0;overflow-wrap:anywhere}.signer-info span:last-child{min-width:0}.signer-row button{font-size:.85rem}dialog label{margin-top:10px}#signerError:empty{display:none}.hint{color:var(--muted);font-size:.875rem;margin-top:8px}fieldset{border:1px solid var(--border);border-radius:4px;padding:12px;margin:12px 0}.inspector-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}.check{flex-direction:row;align-items:center}.check input{width:20px;height:20px}.danger{color:var(--error)}#fieldList{display:grid;gap:6px}.list-field{text-align:left;overflow-wrap:anywhere}#choices{grid-column:1/-1}[hidden]{display:none!important}
-@media(max-width:480px){main{padding:8px}.tools>label{flex-basis:100%}.pages{gap:4px;padding:6px}.pages button{font-size:.8rem;padding:6px}.pages label{font-size:.8rem}.viewer-shell{height:540px}.toolbar button{flex:none}.inspector-grid{grid-template-columns:1fr}#choices{grid-column:auto}.viewer{padding:4px}.source-bar button{width:100%}}
+*{box-sizing:border-box}body{margin:0}main{padding:12px}h1{font-size:1.2rem;margin:0 0 4px;font-weight:600}h2{font-size:1rem;margin:16px 0 8px}p{margin:4px 0 12px}label{display:flex;flex-direction:column;gap:5px;min-width:0}input,select,textarea,button{font:inherit;color:var(--text)}input:not([type=checkbox]),select,textarea{width:100%;background:var(--surface);border:1px solid var(--border);border-radius:4px;min-height:42px;padding:8px}button{min-height:42px;padding:8px 12px;background:var(--surface);border:1px solid var(--border);border-radius:4px;cursor:pointer}button:hover{background:var(--active)}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}#add{background:var(--accent);color:#fff;border-color:var(--accent)}.pages{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}.source-bar{justify-content:space-between}#filename{overflow-wrap:anywhere}.pages{position:absolute;z-index:5;bottom:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 16px);margin:0;padding:8px;border:1px solid var(--border);border-radius:8px;background:#fffffff2;box-shadow:0 2px 10px #0002;justify-content:center;gap:8px}.pages label{flex-direction:row;align-items:center}.pages select{width:auto}#status{padding:10px;background:var(--active);border-radius:4px;overflow-wrap:anywhere}.error{color:var(--error);background:#fff4f4!important}.viewer-shell{position:relative;height:640px;min-height:280px;background:var(--page);border:1px solid var(--border);border-radius:6px;overflow:hidden}.viewer{height:100%;background:var(--page);overflow:auto;padding:16px 16px 100px}.viewer-shell.expanded{height:var(--expanded-height,900px)}.viewer-shell:fullscreen{width:100vw;height:100vh;border:0;border-radius:0}.viewer-shell:fullscreen .viewer{height:100%}.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}#filename{font-size:.875rem;overflow-wrap:anywhere}#feedback{margin-top:16px}#mappingPanel{border:1px solid var(--border);border-radius:4px;padding:10px}summary{cursor:pointer;font-weight:600}#mappingData{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace;margin:10px 0 0}#paper{position:relative;margin:auto;background:var(--surface)}#canvas canvas{display:block}#layer{position:absolute;inset:0;touch-action:none;cursor:crosshair}.field-dot{position:absolute;width:24px;height:24px;min-width:24px;min-height:24px;border:2px solid white;border-radius:50%;padding:0;color:white;font-size:11px;font-weight:700;line-height:20px;text-align:center;transform:translate(-12px,-12px);cursor:move;touch-action:none;box-shadow:0 1px 4px #0007}.field-dot.selected{outline:2px solid var(--accent);outline-offset:2px;z-index:2}.field-dot.missing{border-style:dashed}.selection-region{position:absolute;border:1px dashed var(--accent);background:#2e69ff15;pointer-events:none}.color-key{display:inline-block;flex:none;width:14px;height:14px;border-radius:50%}.signer-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.signer-info{display:flex;align-items:center;gap:8px;flex:1 1 200px;min-width:0;overflow-wrap:anywhere}.signer-info span:last-child{min-width:0}.signer-row button{font-size:.85rem}dialog label{margin-top:10px}#signerError:empty{display:none}.hint{color:var(--muted);font-size:.875rem;margin-top:8px}fieldset{border:1px solid var(--border);border-radius:4px;padding:12px;margin:12px 0}.inspector-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}.check{flex-direction:row;align-items:center}.check input{width:20px;height:20px}.danger{color:var(--error)}#fieldList{display:grid;gap:6px}.list-field{text-align:left;overflow-wrap:anywhere}#choices{grid-column:1/-1}[hidden]{display:none!important}
+@media(max-width:480px){main{padding:8px}.pages{gap:4px;padding:6px}.pages button{font-size:.8rem;padding:6px}.pages label{font-size:.8rem}.viewer-shell{height:540px}.toolbar button{flex:none}.inspector-grid{grid-template-columns:1fr}#choices{grid-column:auto}.viewer{padding:4px}.source-bar button{width:100%}}
 
   dialog{border:1px solid var(--border);border-radius:8px;padding:20px;width:min(360px,90vw)}dialog::backdrop{background:#0005}dialog button{margin-top:12px}#save{background:var(--accent);color:white}
-  .icon-button{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;min-height:34px;flex:none;padding:7px;border-radius:5px;background:var(--surface)}.icon-button svg{width:18px;height:18px;pointer-events:none;flex:none}.icon-button:hover{background:var(--active)}.section-head{display:flex;align-items:center;gap:8px;margin:0 0 8px}.section-head h2{margin:0;font-size:.9rem}.signer-row{gap:6px;margin:5px 0}.signer-info{font-size:.875rem}.signer-info span:last-child{overflow-wrap:anywhere}.signer-row .icon-button{width:30px;height:30px;min-height:30px;padding:5px}#assignees{margin-bottom:14px}.viewer-expand{position:absolute;z-index:6;top:10px;right:10px;box-shadow:0 1px 5px #0003}.toolbar{gap:6px}.tools>button{font-size:.875rem;min-height:36px;padding:6px 10px}#feedback>#save{margin-bottom:10px}dialog .icon-button{vertical-align:middle}.pages .icon-button{padding:7px;font-size:inherit}.viewer{padding-top:48px}.signer-row .icon-button:focus-visible{outline-offset:1px}
+  .icon-button{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;min-height:34px;flex:none;padding:7px;border-radius:5px;background:var(--surface)}.icon-button svg{width:18px;height:18px;pointer-events:none;flex:none}.icon-button:hover{background:var(--active)}.section-head{display:flex;align-items:center;gap:8px;margin:0 0 8px}.section-head h2{margin:0;font-size:.9rem}.signer-row{gap:6px;margin:5px 0}.signer-info{font-size:.875rem}.signer-info span:last-child{overflow-wrap:anywhere}.signer-row .icon-button{width:30px;height:30px;min-height:30px;padding:5px}#assignees{margin-bottom:14px}.viewer-expand{position:absolute;z-index:6;top:10px;right:10px;box-shadow:0 1px 5px #0003}.toolbar{gap:6px}#feedback>#save{margin-bottom:10px}dialog .icon-button{vertical-align:middle}.pages .icon-button{padding:7px;font-size:inherit}.viewer{padding-top:48px}.signer-row .icon-button:focus-visible{outline-offset:1px}
+  .pdf-workspace{border:1px solid var(--border);border-radius:8px;padding:12px;margin-top:16px;background:var(--surface)}.pdf-heading h2{font-size:.9rem;margin:0 0 10px}.pdf-workspace .toolbar{padding-bottom:8px;border-bottom:1px solid var(--page)}#assignees{padding:0 2px 4px}.pages #savePdf{color:var(--accent)}#layer:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}@media(max-width:480px){.pdf-workspace{padding:8px}.pages{gap:4px}.pages select{max-width:90px}.pages label>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.pages #page{font-size:.8rem;white-space:nowrap}}
+  #picker{width:min(480px,90vw)}dialog{max-height:calc(100dvh - 32px);overflow-y:auto}#picker .inspector-grid{margin-top:12px}#picker h2{margin-top:0}
+  #advanced{margin:12px 0;border-top:1px solid var(--border);padding-top:10px}#advanced>summary{font-size:.875rem;font-weight:500}
   </style>
   <script src="https://cdn.jotfor.ms/s/umd/latest/for-custom-widgets.js"></script>
-  <script type="module" src="main.js?v=20261210-icons8"></script>
+  <script type="module" src="main.js?v=20261211-advanced11"></script>
 </head>
 <body>
 <main id="root">
@@ -21,49 +24,46 @@
     <div class="section-head"><h2 id="assigneesTitle" data-text="assignees">Assignees</h2><button id="addSigner" type="button" data-icon="personPlus" data-label="addSigner" aria-label="Add assignee" title="Add assignee"></button></div>
     <div id="signerList"></div>
   </section>
+  <section id="pdfWorkspace" class="pdf-workspace" aria-labelledby="pdfTitle">
+  <div class="pdf-heading"><h2 id="pdfTitle" data-text="pdfDocument">PDF</h2></div>
   <div class="toolbar" role="toolbar" aria-label="PDF controls" data-aria="pdfControls">
     <input id="agreement" type="file" accept="application/pdf,.pdf" hidden>
-    <button id="selectPdf" type="button" data-icon="upload" data-label="selectPdf" aria-label="selectPdf" title="selectPdf"></button>
-    <button id="refresh" type="button" disabled>Open PDF</button>
-    <button id="clearPdf" type="button" data-icon="fileMinus" data-label="clearPdf" aria-label="clearPdf" title="clearPdf" disabled></button>
+    <button id="selectPdf" type="button" aria-label="Add PDF" title="Add PDF"></button>
+    <button id="clearPdf" type="button" data-icon="trash" data-label="clearPdf" aria-label="clearPdf" title="clearPdf" disabled></button>
   </div>
   <p id="filename"></p>
   <section id="workspace" hidden>
-  <div class="tools">
-    <label><span data-text="signer"></span><select id="signer"></select></label>
-    <label><span data-text="type"></span><select id="type"></select></label>
-    <button id="add" type="button" data-text="add" disabled></button>
-  </div>
   <div id="viewerShell" class="viewer-shell">
     <button id="expand" class="viewer-expand" type="button" data-icon="maximize" data-label="expand" aria-label="Expand PDF" title="Expand PDF" aria-pressed="false" disabled></button>
-    <div id="viewer" class="viewer"><div id="paper"><div id="canvas"></div><div id="layer" data-aria="fieldPlacements" aria-label="PDF field placements"></div></div></div>
+    <div id="viewer" class="viewer"><div id="paper"><div id="canvas"></div><div id="layer" tabindex="0" role="group" aria-keyshortcuts="Enter Space" data-aria="fieldPlacements" aria-label="PDF field placements"></div></div></div>
     <nav data-aria="pdfPages" aria-label="PDF pages" class="pages">
       <button id="previous" type="button" data-icon="chevronLeft" data-label="previous" aria-label="previous" title="previous" disabled></button>
       <span id="page" aria-live="polite"></span>
       <button id="next" type="button" data-icon="chevronRight" data-label="next" aria-label="next" title="next" disabled></button>
-      <label><span data-text="zoom"></span><select id="zoom"><option value="page" data-text="fitPage">Fit page</option><option value="1" selected>100%</option><option value="1.25">125%</option><option value="1.5">150%</option></select></label>
+      <label><span data-text="zoom"></span><select id="zoom" aria-label="Zoom" data-aria="zoom"><option value="page" data-text="fitPage">Fit page</option><option value="1" selected>100%</option><option value="1.25">125%</option><option value="1.5">150%</option></select></label>
+      <button id="savePdf" type="button" data-icon="save" data-label="save" aria-label="Save mapping" title="Save mapping" disabled></button>
     </nav>
   </div>
-  <fieldset id="inspector" hidden>
-    <legend data-text="selected"></legend>
-    <div class="inspector-grid">
-      <label><span data-text="label"></span><input id="label" maxlength="200"></label>
-      <label class="check"><input id="required" type="checkbox"><span data-text="required"></span></label>
-      <label><span data-text="x"></span><input id="x" type="number" step="0.1" min="0" max="100"></label>
-      <label><span data-text="y"></span><input id="y" type="number" step="0.1" min="0" max="100"></label>
-      <label><span data-text="width"></span><input id="width" type="number" step="0.1" min="1.5" max="100"></label>
-      <label><span data-text="height"></span><input id="height" type="number" step="0.1" min="1" max="100"></label>
-      <label id="choices" hidden><span data-text="options"></span><textarea id="options" rows="3"></textarea></label>
-    </div>
-    <button id="unassign" type="button" data-text="unassign"></button>
-    <button id="remove" class="danger" type="button" data-icon="trash" data-label="remove" aria-label="remove" title="remove"></button>
-  </fieldset>
-  <section><h2 data-text="fields"></h2><div id="fieldList"></div></section>
+
+  </section>
   </section>
   <dialog id="picker" aria-labelledby="pickerTitle">
     <h2 id="pickerTitle" data-text="assign"></h2>
     <label><span data-text="type"></span><select id="pickerType"></select></label>
     <label><span data-text="signer"></span><select id="pickerSigner" required></select></label>
+    <div class="inspector-grid">
+      <label><span data-text="label"></span><input id="label" maxlength="200"></label>
+      <label class="check"><input id="required" type="checkbox"><span data-text="required"></span></label>
+      <label id="choices" hidden><span data-text="options"></span><textarea id="options" rows="3"></textarea></label>
+    </div>
+    <details id="advanced"><summary data-text="advanced">Advanced</summary>
+      <div class="inspector-grid">
+      <label><span data-text="x"></span><input id="x" type="number" step="0.1" min="0" max="100"></label>
+      <label><span data-text="y"></span><input id="y" type="number" step="0.1" min="0" max="100"></label>
+      <label><span data-text="width"></span><input id="width" type="number" step="0.1" min="1.5" max="100"></label>
+      <label><span data-text="height"></span><input id="height" type="number" step="0.1" min="1" max="100"></label>
+      </div>
+    </details>
     <button id="pickerAddSigner" type="button" data-icon="personPlus" data-label="addSigner" aria-label="addSigner" title="addSigner"></button>
     <button id="applyPicker" type="button" data-text="applyPicker"></button>
     <button id="pickerUnassign" type="button" data-text="unassign"></button>
