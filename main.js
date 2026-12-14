@@ -95,6 +95,7 @@ export function validatePlacements(fields, pageCount) {
 
 /** Small stroke icons built with DOM APIs, with accessible labels on their buttons. */
 const ICONS = Object.freeze({
+  grip: ['M9 5h.01', 'M15 5h.01', 'M9 12h.01', 'M15 12h.01', 'M9 19h.01', 'M15 19h.01'],
   spinner: ['M21 12a9 9 0 1 1-9-9'],
   check: ['m5 12 4 4L19 6'],
   plus: ['M12 5v14', 'M5 12h14'],
@@ -123,7 +124,7 @@ export const STRINGS = Object.freeze({
   advanced: 'Advanced', assignees: 'Assignees', addSigner: 'Add assignee', editSigner: 'Edit assignee', deleteSigner: 'Remove assignee',
   signerName: 'Name', signerEmail: 'Email', saveSigner: 'Save assignee', cancel: 'Cancel', applyPicker: 'Apply field',
   duplicateSigner: 'Use a different email address for each assignee.', manySigners: 'The limit is 100 assignees.',
-  emptySigners: 'No assignees.',
+  emptySigners: 'No assignees.', reorderSigner: 'Drag to change signing order; use Up and Down arrow keys to move', signingOrder: 'Signing order', signingOrderChanged: 'Signing order updated.',
   markerHelp: 'Dot color identifies the assignee. S = signature, I = initials, T = text. Select a dot to edit; hover for field details and coordinates.',
   pdfDocument: 'PDF', addPdf: 'Add PDF', replacePdf: 'Replace PDF', selectPdf: 'Add / replace PDF', clearPdf: 'Remove PDF',
   localHelp: "Select the same PDF you upload in the form's separate upload field. This selection is used for mapping only.",
@@ -622,8 +623,10 @@ export class PDFSignatureMapper {
   renderSigners() {
     this.el.signerList.replaceChildren();
     if (!this.signers.length) { this.el.signerList.textContent = this.t('emptySigners'); return; }
-    for (const signer of this.signers) {
-      const row = document.createElement('div'); row.className = 'signer-row';
+    for (const [index, signer] of this.signers.entries()) {
+      const row = document.createElement('div'); row.className = 'signer-row'; row.dataset.signerId = signer.id;
+      const order = document.createElement('span'); order.className = 'signer-order'; order.textContent = String(index + 1);
+      order.setAttribute('aria-label', `${this.t('signingOrder')}: ${index + 1}`);
       const info = document.createElement('span'); info.className = 'signer-info';
       const dot = document.createElement('span'); dot.className = 'color-key'; dot.style.background = signerColor(signer); dot.setAttribute('aria-hidden', 'true');
       const text = document.createElement('span'); text.textContent = `${signer.name} (${signer.email})`;
@@ -637,8 +640,67 @@ export class PDFSignatureMapper {
         for (const field of this.fields) if (field.signerId === signer.id) field.signerId = '';
         this.renderSigners(); this.editor(); this.commit();
       });
-      row.append(info, edit, remove); this.el.signerList.append(row);
+      const handle = document.createElement('button'); handle.type = 'button';
+      this.setIcon(handle, 'grip', `${this.t('reorderSigner')}: ${signer.name}`); handle.classList.add('signer-drag');
+      handle.addEventListener('pointerdown', event => this.dragSigner(event, signer.id, row, handle));
+      handle.addEventListener('keydown', event => {
+        if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        const from = this.signers.findIndex(s => s.id === signer.id);
+        const to = from + (event.key === 'ArrowUp' ? -1 : 1);
+        if (to < 0 || to >= this.signers.length) return;
+        const ids = this.signers.map(s => s.id); ids.splice(to, 0, ids.splice(from, 1)[0]);
+        this.reorderSigners(ids, signer.id);
+      });
+      row.append(order, info, edit, remove, handle); this.el.signerList.append(row);
     }
+  }
+
+  /** Persist the displayed signing sequence without changing IDs, colors or ownership. */
+  reorderSigners(ids, focusId) {
+    if (ids.length !== this.signers.length || new Set(ids).size !== ids.length ||
+      ids.some(id => !this.signers.some(s => s.id === id))) return;
+    const changed = ids.some((id, i) => id !== this.signers[i].id);
+    const byId = new Map(this.signers.map(s => [s.id, s]));
+    this.signers = ids.map(id => byId.get(id));
+    this.renderSigners();
+    [...this.el.signerList.children].find(row => row.dataset.signerId === focusId)?.querySelector('.signer-drag')?.focus({preventScroll: true});
+    if (changed) { this.commit(); this.status('signingOrderChanged'); }
+  }
+
+  /** Handle-only pointer dragging works with mouse, pen and touch; cancellation restores order. */
+  dragSigner(event, signerId, row, handle) {
+    if (!event.isPrimary || event.button !== 0 || this.signerDrag || this.signers.length < 2) return;
+    event.preventDefault(); handle.focus({preventScroll: true});
+    const list = this.el.signerList;
+    const pointerId = event.pointerId;
+    this.signerDrag = true; row.classList.add('is-dragging');
+    handle.setPointerCapture(pointerId);
+    const move = e => {
+      if (e.pointerId !== pointerId) return;
+      // Keep the captured handle alive while moving only the list's DOM rows.
+      const others = [...list.children].filter(item => item !== row);
+      const next = others.find(item => e.clientY < item.getBoundingClientRect().top + item.getBoundingClientRect().height / 2);
+      if (row.nextElementSibling !== (next || null)) {
+        list.insertBefore(row, next || null);
+        handle.setPointerCapture(pointerId);
+      }
+    };
+    const finish = e => {
+      if (e.pointerId !== pointerId) return;
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', finish);
+      handle.removeEventListener('pointercancel', finish);
+      handle.removeEventListener('lostpointercapture', finish);
+      this.signerDrag = false; row.classList.remove('is-dragging');
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+      const ids = e.type === 'pointerup' ? [...list.children].map(item => item.dataset.signerId) : this.signers.map(s => s.id);
+      this.reorderSigners(ids, signerId);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('pointercancel', finish);
+    handle.addEventListener('lostpointercapture', finish);
   }
 
   /** Render compact markers. Actual bounds remain in box and pdfRect. */
@@ -679,7 +741,7 @@ export class PDFSignatureMapper {
   getData() {
     return { schemaVersion: SCHEMA_VERSION, document: this.document, sourceFields: {
       upload: this.settings.uploadField || null, signers: null
-    }, signerSource: 'widget', signers: this.signers.map(s => ({...s, color: signerColor(s)})), fields: this.fields };
+    }, signerSource: 'widget', signingOrder: 'sequential', signers: this.signers.map(s => ({...s, color: signerColor(s)})), fields: this.fields };
   }
 
   /** Publish after every completed edit; PDF bytes and credentials never enter the answer. */
