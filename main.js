@@ -58,6 +58,18 @@ export function clampBox(box) {
   return { x: Math.min(1 - width, Math.max(0, box.x)), y: Math.min(1 - height, Math.max(0, box.y)), width, height };
 }
 
+/** Resize from a corner, preserving the opposite edges and keeping the box on-page.
+ * @param {Box} box @param {string} corner @param {number} dx @param {number} dy @returns {Box}
+ */
+export function resizeBox(box, corner, dx, dy) {
+  const right = box.x + box.width, bottom = box.y + box.height;
+  const left = corner.includes('w') ? Math.max(0, Math.min(right - .015, box.x + dx)) : box.x;
+  const top = corner.includes('n') ? Math.max(0, Math.min(bottom - .01, box.y + dy)) : box.y;
+  const nextRight = corner.includes('e') ? Math.max(left + .015, Math.min(1, right + dx)) : right;
+  const nextBottom = corner.includes('s') ? Math.max(top + .01, Math.min(1, bottom + dy)) : bottom;
+  return {x: left, y: top, width: nextRight - left, height: nextBottom - top};
+}
+
 /** Convert a top-left screen box to an unrotated PDF rectangle using PDF.js's viewport.
  * Handles page rotation, CropBox offsets, and bottom-left PDF coordinates.
  * @param {Box} box @param {{width:number,height:number,convertToPdfPoint:Function}} viewport
@@ -121,11 +133,12 @@ export const STRINGS = Object.freeze({
   refresh: 'Open PDF', openPdf: 'Open PDF', closePdf: 'Close PDF', pdfControls: 'PDF controls', expand: 'Expand PDF', collapse: 'Exit expanded view', fitPage: 'Fit page', mappingData: 'Mapping data', unassign: 'Remove assignment', fieldRemoved: 'Field deleted.', assignmentRemoved: 'Assignment removed.', save: 'Save mapping', saving: 'Saving mapping…', assign: 'Assign field to signer', close: 'Close', saved: 'Mapping saved.', waiting: '',
   loading: 'Opening agreement…', ready: '',
   error: 'Could not update the PDF mapper. Reopen the mapper and try again.',
+  resizeField: 'Resize field', resizeTopRight: 'Top right', resizeBottomRight: 'Bottom right', resizeBottomLeft: 'Bottom left', resizeKeys: 'Use arrow keys to resize; hold Shift for larger steps', selectField: 'Select to resize; select again to edit',
   advanced: 'Advanced', assignees: 'Assignees', addSigner: 'Add assignee', editSigner: 'Edit assignee', deleteSigner: 'Remove assignee',
   signerName: 'Name', signerEmail: 'Email', saveSigner: 'Save assignee', cancel: 'Cancel', applyPicker: 'Apply field',
   duplicateSigner: 'Use a different email address for each assignee.', manySigners: 'The limit is 100 assignees.',
   emptySigners: 'No assignees.', reorderSigner: 'Drag to change signing order; use Up and Down arrow keys to move', signingOrder: 'Signing order', signingOrderChanged: 'Signing order updated.',
-  markerHelp: 'Dot color identifies the assignee. S = signature, I = initials, T = text. Select a dot to edit; hover for field details and coordinates.',
+  markerHelp: 'Dot color identifies the assignee. S = signature, I = initials, T = text. Select a dot to resize; select again to edit. Hover for field details and coordinates.',
   pdfDocument: 'PDF', addPdf: 'Add PDF', replacePdf: 'Replace PDF', selectPdf: 'Add / replace PDF', clearPdf: 'Remove PDF',
   localHelp: "Select the same PDF you upload in the form's separate upload field. This selection is used for mapping only.",
   pdfSize: 'Choose one PDF no larger than 25 MiB.',
@@ -136,7 +149,7 @@ export const STRINGS = Object.freeze({
   page: 'Page', of: 'of', zoom: 'Zoom', pdfPages: 'PDF pages', fieldPlacements: 'PDF field placements. Press Enter or Space to add a field.', add: 'Add field', fields: 'Placed fields', empty: 'No fields placed yet.',
   label: 'Field label', required: 'Required', options: 'Dropdown choices (one per line)', remove: 'Delete selected field',
   x: 'Left (%)', y: 'Top (%)', width: 'Width (%)', height: 'Height (%)', selected: 'Selected field',
-  hint: 'Click or draw an input area. Drag a dot to move its field; use the position and size controls to adjust its bounds.',
+  hint: 'Click or draw an input area. Select a dot to show its boundary. Drag the dot to move or a corner handle to resize; select the dot again to edit details.',
   unassigned: 'Unassigned', invalid: 'Add at least one field and assign every field to a current signer. Complete dropdown choices and field labels.',
   savedError: 'Saved placements could not be restored. Reload the agreement and place the fields again.',
   sourceMissing: 'Select the agreement PDF again before submitting.', manyFields: 'The placement limit is 500 fields.',
@@ -194,6 +207,7 @@ export class PDFSignatureMapper {
       this.wasFullscreen = active;
     };
     this.escapeHandler = event => {
+      if (event.key === 'Escape' && this.selectedId && !this.el.picker.open && !this.el.signerDialog.open) { this.selectedId = ''; this.drawFields(); return; }
       if (event.key === 'Escape' && this.expanded && !document.fullscreenElement && !this.el.picker.open && !this.el.signerDialog.open) this.setExpanded(false);
     };
     document.addEventListener('fullscreenchange', this.fullscreenHandler);
@@ -533,12 +547,16 @@ export class PDFSignatureMapper {
    * @param {PointerEvent} event
    */
   pointerStart(event) {
-    if (event.button !== 0 || !this.viewport || !this.pdf) return;
+    if (event.button !== 0 || !event.isPrimary || !this.viewport || !this.pdf || this.fieldGesture) return;
     event.preventDefault();
     const layer = this.el.layer, bounds = layer.getBoundingClientRect();
     const point = e => ({ x: Math.max(0, Math.min(1, (e.clientX - bounds.left) / bounds.width)), y: Math.max(0, Math.min(1, (e.clientY - bounds.top) / bounds.height)) });
     const start = point(event), target = event.target.closest('[data-field-id]');
     const field = target ? this.fields.find(f => f.id === target.dataset.fieldId) : null;
+    const resizing = target?.dataset.resize || '';
+    const wasSelected = Boolean(field && this.selectedId === field.id);
+    const hadSelection = Boolean(this.selectedId);
+    this.fieldGesture = true;
     if (field) { this.selectedId = field.id; this.editor(); this.drawFields(); }
     const original = field ? { ...field.box } : null;
     const draft = document.createElement('div'); draft.className = 'selection-region';
@@ -550,30 +568,33 @@ export class PDFSignatureMapper {
         Object.assign(draft.style, {left: `${Math.min(p.x,start.x)*100}%`, top: `${Math.min(p.y,start.y)*100}%`, width: `${Math.abs(p.x-start.x)*100}%`, height: `${Math.abs(p.y-start.y)*100}%`});
         layer.append(draft);
       }
-      if (field) { field.box = clampBox({ ...original, x: original.x + p.x - start.x, y: original.y + p.y - start.y }); this.updateRect(field); this.drawFields(); this.editor(); }
+      if (field) { field.box = resizing ? resizeBox(original, resizing, p.x - start.x, p.y - start.y) : clampBox({ ...original, x: original.x + p.x - start.x, y: original.y + p.y - start.y }); this.updateRect(field); this.drawFields(); this.editor(); }
     };
     const finish = e => {
       if (e.pointerId !== event.pointerId) return;
-      layer.removeEventListener('pointermove', move); layer.removeEventListener('pointerup', finish); layer.removeEventListener('pointercancel', cancel);
-      draft.remove();
+      layer.removeEventListener('pointermove', move); layer.removeEventListener('pointerup', finish); layer.removeEventListener('pointercancel', cancel); layer.removeEventListener('lostpointercapture', cancel);
+      this.fieldGesture = false; draft.remove();
       if (layer.hasPointerCapture(event.pointerId)) layer.releasePointerCapture(event.pointerId);
       if (!field) {
         const p = point(e), w = Math.abs(p.x - start.x), h = Math.abs(p.y - start.y);
+        if (hadSelection && w <= .015 && h <= .01) { this.selectedId = ''; this.drawFields(); return; }
         this.addField(w > .015 && h > .01 ? { x: Math.min(p.x, start.x), y: Math.min(p.y, start.y), width: w, height: h }
           : { x: start.x, y: start.y, width: ['checkbox', 'initials'].includes(this.lastType) ? .07 : .27, height: .045 });
       } else {
         this.commit();
         const end = point(e);
-        if (Math.abs(end.x - start.x) + Math.abs(end.y - start.y) < .01) this.openPicker();
+        if (!resizing && wasSelected && Math.abs(end.x - start.x) + Math.abs(end.y - start.y) < .01) this.openPicker();
       }
     };
     const cancel = e => {
-      draft.remove();
+      if (e.pointerId !== event.pointerId) return;
+      this.fieldGesture = false; draft.remove();
       if (field) { field.box = original; this.updateRect(field); }
-      layer.removeEventListener('pointermove', move); layer.removeEventListener('pointerup', finish); layer.removeEventListener('pointercancel', cancel);
+      layer.removeEventListener('pointermove', move); layer.removeEventListener('pointerup', finish); layer.removeEventListener('pointercancel', cancel); layer.removeEventListener('lostpointercapture', cancel);
+      if (layer.hasPointerCapture(event.pointerId)) layer.releasePointerCapture(event.pointerId);
       this.drawFields(); this.editor();
     };
-    layer.addEventListener('pointermove', move); layer.addEventListener('pointerup', finish); layer.addEventListener('pointercancel', cancel);
+    layer.addEventListener('pointermove', move); layer.addEventListener('pointerup', finish); layer.addEventListener('pointercancel', cancel); layer.addEventListener('lostpointercapture', cancel);
   }
 
   /** Open the field picker; color is a visual key, not an assignment identifier. */
@@ -707,19 +728,48 @@ export class PDFSignatureMapper {
   drawFields() {
     this.el.layer.replaceChildren();
     for (const field of this.fields.filter(f => f.pageIndex === this.pageIndex)) {
+      if (field.id === this.selectedId) this.drawFieldBoundary(field);
       const button = document.createElement('button'); button.type = 'button'; button.dataset.fieldId = field.id;
       const signer = this.signers.find(s => s.id === field.signerId);
       const summary = `${this.t(field.type)} · ${field.label} · ${signer?.name || this.t('unassigned')} · ${this.t('page')} ${field.pageIndex + 1} · ${this.t('x')} ${(field.box.x * 100).toFixed(1)}, ${this.t('y')} ${(field.box.y * 100).toFixed(1)} · ${this.t('width')} ${(field.box.width * 100).toFixed(1)}, ${this.t('height')} ${(field.box.height * 100).toFixed(1)}`;
-      button.textContent = TYPE_MARKS[field.type] || '•'; button.title = summary; button.setAttribute('aria-label', summary);
+      button.textContent = TYPE_MARKS[field.type] || '•'; button.title = `${summary} · ${this.t('selectField')}`; button.setAttribute('aria-label', summary);
       button.className = `field-dot${field.id === this.selectedId ? ' selected' : ''}${!signer ? ' missing' : ''}`;
       Object.assign(button.style, {left: `${field.box.x * 100}%`, top: `${field.box.y * 100}%`, background: signer ? signerColor(signer) : '#6b7280'});
       button.addEventListener('click', event => {
         // Pointer gestures are handled on the layer; keyboard activation has detail 0.
         if (event.detail) return;
-        this.selectedId = field.id; this.editor(); this.drawFields(); this.openPicker();
+        const wasSelected = this.selectedId === field.id;
+        this.selectedId = field.id; this.editor(); this.drawFields();
+        if (wasSelected) this.openPicker();
+        else this.el.layer.querySelector(`[data-field-id="${CSS.escape(field.id)}"].field-dot`)?.focus({preventScroll: true});
       });
       this.el.layer.append(button);
     }
+  }
+
+  /** Show only the selected rectangle; leave the top-left dot free for moving it. */
+  drawFieldBoundary(field) {
+    const boundary = document.createElement('div'); boundary.className = 'field-boundary';
+    const signer = this.signers.find(s => s.id === field.signerId);
+    Object.assign(boundary.style, {left: `${field.box.x * 100}%`, top: `${field.box.y * 100}%`,
+      width: `${field.box.width * 100}%`, height: `${field.box.height * 100}%`, color: signerColor(signer)});
+    for (const [corner, label] of [['ne', 'resizeTopRight'], ['se', 'resizeBottomRight'], ['sw', 'resizeBottomLeft']]) {
+      const handle = document.createElement('button'); handle.type = 'button';
+      handle.className = `field-resize ${corner}`; handle.dataset.fieldId = field.id; handle.dataset.resize = corner;
+      const name = `${this.t('resizeField')}: ${field.label} · ${this.t(label)} · ${this.t('resizeKeys')}`;
+      handle.title = name; handle.setAttribute('aria-label', name);
+      handle.addEventListener('keydown', event => {
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault(); event.stopPropagation();
+        const step = event.shiftKey ? .02 : .005;
+        field.box = resizeBox(field.box, corner, event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0,
+          event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0);
+        this.updateRect(field); this.editor(); this.commit();
+        this.el.layer.querySelector(`[data-resize="${corner}"]`)?.focus({preventScroll: true});
+      });
+      boundary.append(handle);
+    }
+    this.el.layer.append(boundary);
   }
 
   /** Populate the selected-field controls inside the PDF popup. */
@@ -767,7 +817,7 @@ export class PDFSignatureMapper {
     }
     this.editRevision = (this.editRevision || 0) + 1; clearTimeout(this.saveFeedbackTimer); this.saveFeedback = '';
     this.refreshPending = false; this.localUpload = null; this.el.agreement.value = ''; this.el.clearPdf.disabled = true;
-    this.loadVersion++; this.renderVersion++; this.renderTask?.cancel();
+    this.fieldGesture = false; this.loadVersion++; this.renderVersion++; this.renderTask?.cancel();
     if (this.pdf) void this.pdf.destroy();
     this.pdf = null; this.page = null; this.viewport = null; this.document = null; this.sourceKey = '';
     this.annotations = []; this.el.picker.close(); this.el.signerDialog.close(); this.fields = []; this.saved = null; this.selectedId = ''; this.validSources = false;
