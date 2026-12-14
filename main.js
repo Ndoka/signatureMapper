@@ -791,7 +791,12 @@ export class PDFSignatureMapper {
   getData() {
     return { schemaVersion: SCHEMA_VERSION, document: this.document, sourceFields: {
       upload: this.settings.uploadField || null, signers: null
-    }, signerSource: 'widget', signingOrder: 'sequential', signers: this.signers.map(s => ({...s, color: signerColor(s)})), fields: this.fields };
+    }, signerSource: 'widget', signingOrder: 'sequential', signers: this.signers.map(s => ({...s, color: signerColor(s)})),
+      // Long decimal digit sequences can be mistaken for card numbers during submission storage.
+      // Keep internal geometry at full precision; six normalized decimals are ample for placement.
+      fields: this.fields.map(field => ({...field, box: Object.fromEntries(
+        ['x', 'y', 'width', 'height'].map(key => [key, Number(field.box[key].toFixed(6))])
+      )})) };
   }
 
   /** Publish after every completed edit; PDF bytes and credentials never enter the answer. */
