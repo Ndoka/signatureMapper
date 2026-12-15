@@ -51,6 +51,12 @@ export function assignSignerColors(signers) {
 function signerColor(signer) { return signer?.color || '#6b7280'; }
 const TYPE_MARKS = Object.freeze({signature: 'S', initials: 'I', text: 'T', date: 'D', textarea: 'T', checkbox: '✓', dropdown: '▾', name: 'N', email: '@', number: '#'});
 
+/** Choose a short plain agreement title without changing the original PDF filename. */
+export function agreementName(filename, preferred = '') {
+  const name = String(preferred || '').trim() || String(filename || '').replace(/\.pdf$/i, '').trim() || 'Agreement';
+  return Array.from(name).slice(0, 200).join('');
+}
+
 /** Clamp a normalized box within the page. @param {Box} box @returns {Box} */
 export function clampBox(box) {
   const width = Math.min(1, Math.max(.015, box.width));
@@ -139,7 +145,7 @@ export const STRINGS = Object.freeze({
   duplicateSigner: 'Use a different email address for each assignee.', manySigners: 'The limit is 100 assignees.',
   emptySigners: 'No assignees.', reorderSigner: 'Drag to change signing order; use Up and Down arrow keys to move', signingOrder: 'Signing order', signingOrderChanged: 'Signing order updated.',
   markerHelp: 'Dot color identifies the assignee. S = signature, I = initials, T = text. Select a dot to resize; select again to edit. Hover for field details and coordinates.',
-  pdfDocument: 'PDF', addPdf: 'Add PDF', replacePdf: 'Replace PDF', selectPdf: 'Add / replace PDF', clearPdf: 'Remove PDF',
+  agreementName: 'Agreement name', agreementNameInvalid: 'Use an agreement name of up to 200 characters without angle brackets.', pdfDocument: 'PDF', addPdf: 'Add PDF', replacePdf: 'Replace PDF', selectPdf: 'Add / replace PDF', clearPdf: 'Remove PDF',
   localHelp: "Select the same PDF you upload in the form's separate upload field. This selection is used for mapping only.",
   pdfSize: 'Choose one PDF no larger than 25 MiB.',
   signerInvalid: 'Complete each assignee name and email, and assign every field.',
@@ -259,7 +265,7 @@ export class PDFSignatureMapper {
   status(key) {
     this.mode = key;
     const message = this.t(key);
-    const error = ['error', 'pdfError', 'savedError', 'invalid', 'sourceMissing', 'duplicateSigner', 'manySigners', 'pdfSize', 'signerInvalid'].includes(key);
+    const error = ['error', 'pdfError', 'savedError', 'invalid', 'sourceMissing', 'duplicateSigner', 'manySigners', 'pdfSize', 'signerInvalid', 'agreementNameInvalid'].includes(key);
     this.el.status.textContent = message; this.el.status.hidden = !message;
     this.el.status.classList.toggle('error', error);
     if (error && message !== this.sdkError) {
@@ -274,6 +280,7 @@ export class PDFSignatureMapper {
 
   updateControls() {
     this.setIcon(this.el.selectPdf, this.localUpload ? 'replace' : 'plus', this.t(this.localUpload ? 'replacePdf' : 'addPdf'));
+    this.el.agreementName.disabled = !this.document || this.busy;
     this.el.savePdf.disabled = !this.localUpload || this.busy || this.saving;
     const saveState = this.saveFeedback || '';
     const saveLabel = this.t(saveState === 'saving' ? 'saving' : saveState === 'saved' ? 'saved' : 'save');
@@ -329,6 +336,11 @@ export class PDFSignatureMapper {
 
   /** Register controls once; zoom/page changes never change saved coordinates. */
   bind() {
+    this.el.agreementName.addEventListener('input', () => {
+      if (!this.document) return;
+      this.document.title = agreementName(this.document.name, this.el.agreementName.value);
+      this.commit();
+    });
     this.el.selectPdf.addEventListener('click', () => this.el.agreement.click());
     this.el.expand.addEventListener('click', () => { void this.toggleExpanded(); });
     this.el.mappingPanel.addEventListener('toggle', () => this.resize());
@@ -397,7 +409,7 @@ export class PDFSignatureMapper {
       if (this.destroyed) return;
       await this.refresh(true);
       if (this.busy || this.destroyed) return;
-      if (!this.valid()) { this.status('invalid'); return; }
+      if (!this.valid()) { this.status(this.document && !this.validAgreementName() ? 'agreementNameInvalid' : 'invalid'); return; }
       this.publish(); savedRevision = this.editRevision || 0; this.status('saved'); success = true;
     } finally {
       // Keep the progress state perceptible even for an in-memory save.
@@ -481,6 +493,9 @@ export class PDFSignatureMapper {
         url: upload.url || null, sha256: hash, pageCount: pdf.numPages };
       const restore = this.saved?.document.sha256 === hash ? this.saved : previous?.document.sha256 === hash ? previous : null;
       const restoring = Boolean(restore);
+      this.document.title = agreementName(this.document.name, restore?.document.title || this.settings.agreementName);
+      this.el.agreementName.value = this.document.title;
+      this.el.agreementName.placeholder = agreementName(this.document.name);
       if (restore) this.fields = validatePlacements(restore.fields, pdf.numPages);
       this.saved = null; this.pageIndex = 0;
       this.el.filename.textContent = this.document.name;
@@ -781,9 +796,12 @@ export class PDFSignatureMapper {
     for (const key of ['x', 'y', 'width', 'height']) this.el[key].value = (field.box[key] * 100).toFixed(2);
   }
 
+  /** Plain document titles are shared with the signing service. */
+  validAgreementName() { return typeof this.document?.title === 'string' && /^[^<>\x00-\x1f\x7f]{1,200}$/u.test(this.document.title); }
+
   /** @returns {boolean} */
   valid() {
-    return Boolean(this.validSources && this.localUpload && this.sourceKey === this.localUpload.key && this.pdf && this.document && this.fields.length && this.fields.every(f =>
+    return Boolean(this.validSources && this.localUpload && this.sourceKey === this.localUpload.key && this.pdf && this.document && this.validAgreementName() && this.fields.length && this.fields.every(f =>
       f.label.trim() && this.signers.some(s => s.id === f.signerId) && (f.type !== 'dropdown' || f.options.length > 0)));
   }
 
@@ -810,7 +828,7 @@ export class PDFSignatureMapper {
     while (this.busy && !this.destroyed) await new Promise(resolve => setTimeout(resolve, 30));
     await this.refresh(true);
     const valid = this.valid();
-    if (!valid) this.status('invalid');
+    if (!valid) this.status(this.document && !this.validAgreementName() ? 'agreementNameInvalid' : 'invalid');
     this.sdk.sendSubmit({ valid, value: JSON.stringify(this.getData()) });
   }
 
@@ -827,6 +845,7 @@ export class PDFSignatureMapper {
     this.pdf = null; this.page = null; this.viewport = null; this.document = null; this.sourceKey = '';
     this.annotations = []; this.el.picker.close(); this.el.signerDialog.close(); this.fields = []; this.saved = null; this.selectedId = ''; this.validSources = false;
     this.el.canvas.replaceChildren(); this.el.layer.replaceChildren(); this.el.filename.textContent = '';
+    this.el.agreementName.value = ''; this.el.agreementName.placeholder = '';
     this.el.paper.style.width = ''; this.el.paper.style.height = '';
     this.el.page.textContent = ''; this.el.previous.disabled = true; this.el.next.disabled = true;
     this.editor(); this.publish();
